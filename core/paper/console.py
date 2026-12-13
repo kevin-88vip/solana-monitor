@@ -67,7 +67,7 @@ def render_paper_console(_settings=None) -> None:
     # ---------- 操作区 ----------
     c1, c2, c3 = st.columns([1, 1, 2])
     run_now = c1.button("🔄 初始化并扫描交易一轮", use_container_width=True, type="primary")
-    auto_on = c2.checkbox("⏱ 自动交易（每 60s 一轮）", value=st.session_state.get("paper_auto", False), key="paper_auto")
+    auto_on = c2.checkbox("⏱ 自动交易（每 60s 一轮）", value=st.session_state.get("paper_auto", True), key="paper_auto")
     if st_autorefresh and auto_on:
         st_autorefresh(interval=60_000, key="paper_auto_refresh")
 
