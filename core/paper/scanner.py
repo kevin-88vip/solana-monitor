@@ -18,9 +18,37 @@ from core.paper.storage import PaperStorage
 from core.paper import notify
 
 DEXSCREENER_BASE = "https://api.dexscreener.com"
+GECKO_BASE = "https://api.geckoterminal.com/api/v2/networks/solana"
 MIN_LIQUIDITY_USD = 20_000.0      # 候选最低流动性
 MAX_CANDIDATES_PER_CYCLE = 8      # 每轮最多深度分析候选数
 ALLOCATION_PCT = 0.12             # 每笔买入约占账户权益 12%（配合 20% 上限更保守）
+
+
+def _gecko_quote(token: str) -> Optional[Dict[str, Any]]:
+    """GeckoTerminal 单币真实报价（DexScreener 缺失时的兜底）。"""
+    try:
+        resp = httpx.get(
+            f"{GECKO_BASE}/tokens/{token}/pools",
+            params={"sort": "h24_volume_usd_desc", "limit": "1"},
+            timeout=8,
+            headers={"Accept": "application/json"},
+        )
+        if resp.status_code != 200:
+            return None
+        data = (resp.json().get("data") or [])
+        if not data:
+            return None
+        attrs = data[0].get("attributes") or {}
+        price = float(attrs.get("price_usd") or 0)
+        if not price:
+            return None
+        return {
+            "price_usd": price,
+            "liquidity_usd": float(attrs.get("reserve_in_usd") or 0),
+            "symbol": ((attrs.get("base_token") or {}).get("symbol") or token[:8]),
+        }
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def fetch_sol_price() -> Optional[float]:
@@ -31,9 +59,13 @@ def fetch_sol_price() -> Optional[float]:
 
 
 def fetch_token_price(token: str) -> Optional[float]:
+    """DexScreener 优先，失败用 GeckoTerminal 真实报价兜底。"""
     snap = get_token_snapshot(token)
     if snap and snap.get("price_usd"):
         return float(snap["price_usd"])
+    q = _gecko_quote(token)
+    if q and q.get("price_usd"):
+        return float(q["price_usd"])
     return None
 
 
@@ -52,7 +84,7 @@ class PaperScanner:
         self.max_candidates = max_candidates
         self.allocation_pct = allocation_pct
 
-    # ---- 候选池（真实数据源）----
+    # ---- 候选池（真实数据源：GeckoTerminal 新池/热池 + DexScreener 精确定价）----
     @staticmethod
     def _extract_token_addresses(data: Any) -> List[str]:
         """兼容 DexScreener 公开接口的多种返回结构（list 或 object 容器）。"""
@@ -77,49 +109,69 @@ class PaperScanner:
                         break
         return out
 
-    def fetch_boosted(self) -> List[str]:
+    def fetch_gecko_pools(self, kind: str = "new") -> List[Dict[str, Any]]:
+        """GeckoTerminal 真实池：new_pools（新上）或 h24 交易量排序 pools（热门）。"""
         try:
-            resp = httpx.get(f"{DEXSCREENER_BASE}/token-boosts/top", timeout=8, headers={"Accept": "application/json"})
+            url = f"{GECKO_BASE}/new_pools" if kind == "new" else f"{GECKO_BASE}/pools?sort=h24_volume_usd_desc"
+            resp = httpx.get(url, timeout=10, headers={"Accept": "application/json"})
             if resp.status_code != 200:
-                self.engine.storage.add_log("WARN", "scanner", f"token-boosts/top HTTP {resp.status_code}")
+                self.engine.storage.add_log("WARN", "scanner", f"GeckoTerminal {kind} HTTP {resp.status_code}")
                 return []
-            data = resp.json()
-            addrs = self._extract_token_addresses(data)
-            if not addrs:
-                self.engine.storage.add_log(
-                    "WARN", "scanner",
-                    f"token-boosts/top 无候选（type={type(data).__name__}, keys={list(data)[:6] if isinstance(data, dict) else 'list'})",
+            data = (resp.json().get("data") or [])
+            out: List[Dict[str, Any]] = []
+            for p in data[:60]:
+                attrs = p.get("attributes") or {}
+                base = attrs.get("base_token") or {}
+                addr = base.get("address")
+                if not addr:
+                    continue
+                out.append(
+                    {
+                        "token_address": addr,
+                        "symbol": base.get("symbol") or addr[:8],
+                        "price_usd": float(attrs.get("price_usd") or 0),
+                        "liquidity_usd": float(attrs.get("reserve_in_usd") or 0),
+                    }
                 )
-            return addrs
+            if not out:
+                self.engine.storage.add_log("WARN", "scanner", f"GeckoTerminal {kind} 无池数据")
+            return out
         except Exception as e:  # noqa: BLE001
-            self.engine.storage.add_log("WARN", "scanner", f"token-boosts/top 失败: {e}")
+            self.engine.storage.add_log("WARN", "scanner", f"GeckoTerminal {kind} 失败: {e}")
+            return []
+
+    def fetch_boosted(self) -> List[str]:
+        # 旧 DexScreener 免费发现接口已下线(404)；保留此函数仅作兼容，失败静默
+        try:
+            resp = httpx.get(f"{DEXSCREENER_BASE}/token-boosts/top", timeout=6, headers={"Accept": "application/json"})
+            if resp.status_code != 200:
+                return []
+            return self._extract_token_addresses(resp.json())
+        except Exception:  # noqa: BLE001
             return []
 
     def fetch_latest(self) -> List[str]:
-        """DexScreener 最新上币 Profiles（官方公开接口，返回数组）。"""
         try:
-            resp = httpx.get(f"{DEXSCREENER_BASE}/token-profiles/latest", timeout=8, headers={"Accept": "application/json"})
+            resp = httpx.get(f"{DEXSCREENER_BASE}/token-profiles/latest", timeout=6, headers={"Accept": "application/json"})
             if resp.status_code != 200:
-                self.engine.storage.add_log("WARN", "scanner", f"token-profiles/latest HTTP {resp.status_code}")
                 return []
-            data = resp.json()
-            addrs = self._extract_token_addresses(data)
-            if not addrs:
-                self.engine.storage.add_log(
-                    "WARN", "scanner",
-                    f"token-profiles/latest 无候选（type={type(data).__name__}）",
-                )
-            return addrs
-        except Exception as e:  # noqa: BLE001
-            self.engine.storage.add_log("WARN", "scanner", f"token-profiles/latest 失败: {e}")
+            return self._extract_token_addresses(resp.json())
+        except Exception:  # noqa: BLE001
             return []
 
     def candidates(self) -> List[Dict[str, Any]]:
         addrs: List[str] = []
         seen: set[str] = set()
-        boost = self.fetch_boosted()
-        latest = self.fetch_latest()
-        for a in boost + latest:
+        # 组合候选：GeckoTerminal 新池 + 热门池（真实数据源）
+        gecko_new = self.fetch_gecko_pools("new")
+        gecko_hot = self.fetch_gecko_pools("hot")
+        for c in gecko_new + gecko_hot:
+            a = c.get("token_address")
+            if a and a not in seen:
+                seen.add(a)
+                addrs.append(a)
+        # DexScreener 死掉的免费发现接口作为可选补充（失败静默）
+        for a in self.fetch_boosted() + self.fetch_latest():
             if a and a not in seen:
                 seen.add(a)
                 addrs.append(a)
@@ -127,11 +179,27 @@ class PaperScanner:
         out: List[Dict[str, Any]] = []
         skipped_no_price = 0
         skipped_liquidity = 0
+        gecko_price = {c["token_address"]: c for c in gecko_new + gecko_hot}
         for a in addrs:
             if a in held or self.engine.in_cooldown(a):
                 continue
+            # 优先 DexScreener 精确快照；失败但有 GeckoTerminal 真实报价时兜底
             snap = get_token_snapshot(a)
             if not snap or not snap.get("price_usd"):
+                gc = gecko_price.get(a)
+                if gc and gc.get("price_usd") and float(gc["price_usd"]) > 0:
+                    out.append(
+                        {
+                            "token_address": a,
+                            "symbol": gc.get("symbol") or a[:8],
+                            "price_usd": float(gc["price_usd"]),
+                            "liquidity_usd": float(gc.get("liquidity_usd") or 0),
+                            "price_source": "geckoterminal",
+                        }
+                    )
+                    if len(out) >= self.max_candidates:
+                        break
+                    continue
                 skipped_no_price += 1
                 continue  # 无真实行情，跳过（不猜价）
             liq = float(snap.get("liquidity_usd") or 0)
@@ -144,6 +212,7 @@ class PaperScanner:
                     "symbol": snap.get("symbol") or a[:8],
                     "price_usd": float(snap["price_usd"]),
                     "liquidity_usd": liq,
+                    "price_source": "dexscreener",
                 }
             )
             if len(out) >= self.max_candidates:
