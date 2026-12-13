@@ -53,43 +53,90 @@ class PaperScanner:
         self.allocation_pct = allocation_pct
 
     # ---- 候选池（真实数据源）----
+    @staticmethod
+    def _extract_token_addresses(data: Any) -> List[str]:
+        """兼容 DexScreener 公开接口的多种返回结构（list 或 object 容器）。"""
+        out: List[str] = []
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict) and item.get("tokenAddress"):
+                    out.append(item["tokenAddress"])
+            return out
+        if isinstance(data, dict):
+            for key in ("pairs", "tokens", "boosts", "results", "data"):
+                arr = data.get(key)
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict):
+                            ta = item.get("tokenAddress")
+                            if not ta and isinstance(item.get("pair"), dict):
+                                ta = item["pair"].get("tokenAddress")
+                            if ta:
+                                out.append(ta)
+                    if out:
+                        break
+        return out
+
     def fetch_boosted(self) -> List[str]:
         try:
-            resp = httpx.get(f"{DEXSCREENER_BASE}/token-boosts/top", timeout=8)
+            resp = httpx.get(f"{DEXSCREENER_BASE}/token-boosts/top", timeout=8, headers={"Accept": "application/json"})
             if resp.status_code != 200:
+                self.engine.storage.add_log("WARN", "scanner", f"token-boosts/top HTTP {resp.status_code}")
                 return []
             data = resp.json()
-            return [b.get("tokenAddress") for b in data if b.get("tokenAddress")]
-        except Exception:
+            addrs = self._extract_token_addresses(data)
+            if not addrs:
+                self.engine.storage.add_log(
+                    "WARN", "scanner",
+                    f"token-boosts/top 无候选（type={type(data).__name__}, keys={list(data)[:6] if isinstance(data, dict) else 'list'})",
+                )
+            return addrs
+        except Exception as e:  # noqa: BLE001
+            self.engine.storage.add_log("WARN", "scanner", f"token-boosts/top 失败: {e}")
             return []
 
     def fetch_latest(self) -> List[str]:
+        """DexScreener 最新上币 Profiles（官方公开接口，返回数组）。"""
         try:
-            resp = httpx.get(f"{DEXSCREENER_BASE}/latest/dex/tokens", timeout=8)
+            resp = httpx.get(f"{DEXSCREENER_BASE}/token-profiles/latest", timeout=8, headers={"Accept": "application/json"})
             if resp.status_code != 200:
+                self.engine.storage.add_log("WARN", "scanner", f"token-profiles/latest HTTP {resp.status_code}")
                 return []
             data = resp.json()
-            return [t.get("tokenAddress") for t in data.get("tokens", []) if t.get("tokenAddress")]
-        except Exception:
+            addrs = self._extract_token_addresses(data)
+            if not addrs:
+                self.engine.storage.add_log(
+                    "WARN", "scanner",
+                    f"token-profiles/latest 无候选（type={type(data).__name__}）",
+                )
+            return addrs
+        except Exception as e:  # noqa: BLE001
+            self.engine.storage.add_log("WARN", "scanner", f"token-profiles/latest 失败: {e}")
             return []
 
     def candidates(self) -> List[Dict[str, Any]]:
         addrs: List[str] = []
         seen: set[str] = set()
-        for a in self.fetch_boosted() + self.fetch_latest():
+        boost = self.fetch_boosted()
+        latest = self.fetch_latest()
+        for a in boost + latest:
             if a and a not in seen:
                 seen.add(a)
                 addrs.append(a)
         held = {p["token_address"] for p in self.engine.storage.open_positions()}
         out: List[Dict[str, Any]] = []
+        skipped_no_price = 0
+        skipped_liquidity = 0
         for a in addrs:
             if a in held or self.engine.in_cooldown(a):
                 continue
             snap = get_token_snapshot(a)
             if not snap or not snap.get("price_usd"):
+                skipped_no_price += 1
                 continue  # 无真实行情，跳过（不猜价）
             liq = float(snap.get("liquidity_usd") or 0)
             if liq < self.min_liquidity_usd:
+                skipped_liquidity += 1
                 continue
             out.append(
                 {
@@ -101,6 +148,11 @@ class PaperScanner:
             )
             if len(out) >= self.max_candidates:
                 break
+        if skipped_no_price or skipped_liquidity:
+            self.engine.storage.add_log(
+                "INFO", "scanner",
+                f"候选过滤：无行情 {skipped_no_price} · 流动性不足 {skipped_liquidity}",
+            )
         return out
 
     # ---- 一轮自主交易循环 ----
