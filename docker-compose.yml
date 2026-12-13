@@ -1,0 +1,13 @@
+services:
+  solana-monitor:
+    build: .
+    container_name: solana-monitor
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data         # SQLite 数据持久化
+    environment:
+      - TZ=Asia/Shanghai
