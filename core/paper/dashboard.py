@@ -215,10 +215,11 @@ def _render_market(data: Dict[str, Any]) -> None:
     for m in market:
         change = m.get("change_24h") or 0.0
         arrow = "▲" if change >= 0 else "▼"
+        color = "#22c55e" if change >= 0 else "#ef4444"
         st.markdown(
             f"**{m.get('symbol')}**&nbsp;&nbsp; "
             f"${m.get('price_usd', 0):,.6f} &nbsp; "
-            f"<span style='color:{\"#22c55e\" if change >= 0 else \"#ef4444\"}'>{arrow} {change:+.2f}%</span>",
+            f"<span style='color:{color}'>{arrow} {change:+.2f}%</span>",
             unsafe_allow_html=True,
         )
         spark = m.get("spark") or []
