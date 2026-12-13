@@ -375,7 +375,7 @@ def _build_apply_script(payload_json: str) -> str:
 """.replace("__REAL_DATA_PLACEHOLDER__", f"window.__REAL_DATA__={payload_json};")
 
 
-def render_real_dashboard() -> None:
+def render_real_dashboard(_settings=None) -> None:
     """渲染真实数据大屏（保留 index.html 球体视觉 + 注入真实数据）。"""
     try:
         data = build_dashboard_data()
