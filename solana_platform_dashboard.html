@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SOL 一级市场监控平台 · 多智能体作战中心</title>
+<style>
+/* ============================================================
+   SOL 一级市场多智能体监控平台 — 视觉系统 v1
+   深色科技感 / 霓虹青蓝 / 全息 / 玻璃拟态 / 粒子数据流
+   ============================================================ */
+:root{
+  --bg:#0a0e1a; --bg2:#0d1428;
+  --cyan:#00f0ff; --blue:#00d4ff; --violet:#7b2ff7; --purple:#a66bff;
+  --ok:#00ffa3; --err:#ff4d6d; --warn:#ffc94d; --txt:#e8f6ff;
+  --dim:#7d93b7; --dim2:#54627e;
+  --glass:rgba(14,22,42,.62); --glass2:rgba(10,16,32,.82);
+  --line:rgba(0,240,255,.16); --line2:rgba(0,240,255,.08);
+  --shadow:0 0 22px rgba(0,212,255,.16), inset 0 0 18px rgba(0,212,255,.05);
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{height:100%;}
+body{
+  background:var(--bg); color:var(--txt);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:13px; overflow:hidden;
+  background-image:
+    radial-gradient(1200px 700px at 50% -10%, rgba(0,168,255,.16), transparent 62%),
+    radial-gradient(900px 600px at 90% 110%, rgba(123,47,247,.14), transparent 60%),
+    linear-gradient(rgba(0,240,255,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(0,240,255,.035) 1px,transparent 1px);
+  background-size:auto,auto,42px 42px,42px 42px;
+}
+/* 粒子背景画布 */
+#fx-bg{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.85;}
+/* 扫描线装饰 */
+#scanlines{position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.5;
+  background:repeating-linear-gradient(180deg,transparent 0 3px,rgba(0,240,255,.028) 3px 4px);
+  mix-blend-mode:screen;}
+#scanbeam{position:fixed;left:0;right:0;height:140px;z-index:1;pointer-events:none;opacity:.22;
+  background:linear-gradient(180deg,transparent,rgba(0,240,255,.35),transparent);
+  animation:scanbeam 7s linear infinite;}
+@keyframes scanbeam{0%{top:-160px}100%{top:110vh}}
+/* ========== 布局 ========== */
+#app{position:relative;z-index:3;height:100vh;display:flex;flex-direction:column;padding:10px 12px;gap:10px;}
+header{display:flex;align-items:center;gap:14px;padding:6px 4px;flex:0 0 auto;}
+.brand{display:flex;align-items:center;gap:10px;}
+.brand .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--cyan),var(--violet));
+  box-shadow:0 0 18px rgba(0,240,255,.5);font-size:16px;font-weight:800;color:#04101f;}
+.brand h1{font-size:16px;letter-spacing:2px;font-weight:700;
+  background:linear-gradient(90deg,#fff,var(--cyan) 55%,var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent;}
+.brand small{display:block;font-size:10px;color:var(--dim);letter-spacing:1px;}
+.clock{margin-left:auto;font-family:'SF Mono','Cascadia Code',Consolas,monospace;color:var(--cyan);
+  font-size:12px;border:1px solid var(--line);padding:4px 10px;border-radius:8px;background:var(--glass);}
+.badge{font-size:10px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--dim);}
+.badge.live{color:var(--ok);border-color:rgba(0,255,163,.4);box-shadow:0 0 10px rgba(0,255,163,.25);animation:blink 2s infinite;}
+@keyframes blink{50%{opacity:.55}}
+/* 顶部数据栏 */
+#topbar{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;flex:0 0 auto;}
+.kpi{position:relative;padding:12px 16px;border-radius:14px;overflow:hidden;
+  background:var(--glass);backdrop-filter:blur(10px);
+  border:1px solid var(--line);box-shadow:var(--shadow);}
+.kpi::before{content:"";position:absolute;top:0;left:-80%;width:60%;height:100%;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.09),transparent);transform:skewX(-20deg);
+  animation:sheen 5s infinite;}
+@keyframes sheen{0%,60%{left:-80%}100%{left:130%}}
+.kpi .lab{color:var(--dim);font-size:11px;letter-spacing:1px;display:flex;align-items:center;gap:6px;}
+.kpi .val{font-family:'SF Mono','Cascadia Code',Consolas,monospace;font-size:24px;font-weight:700;margin-top:4px;}
+.kpi .val.up{color:var(--ok);text-shadow:0 0 14px rgba(0,255,163,.5);}
+.kpi .val.down{color:var(--err);text-shadow:0 0 14px rgba(255,77,109,.5);}
+.kpi .sub{font-size:10px;color:var(--dim2);margin-top:2px;font-family:monospace;}
+.kpi.grad{background:linear-gradient(120deg,rgba(0,212,255,.14),rgba(123,47,247,.12));}
+/* ========== 主三栏 ========== */
+#main{flex:1;display:grid;grid-template-columns:318px minmax(360px,1fr) 318px;gap:10px;min-height:0;}
+.panel{position:relative;display:flex;flex-direction:column;border-radius:14px;min-height:0;
+  background:var(--glass);backdrop-filter:blur(12px);
+  border:1px solid var(--line2);box-shadow:var(--shadow);overflow:hidden;}
+.panel.holo{border-color:rgba(166,107,255,.22);box-shadow:0 0 26px rgba(123,47,247,.14),inset 0 0 20px rgba(123,47,247,.05);}
+.panel .ph{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:9px 12px;
+  border-bottom:1px solid var(--line2);font-size:12px;letter-spacing:1px;color:var(--cyan);font-weight:600;}
+.panel .ph .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan);animation:blink 2.4s infinite;}
+.panel .ph .x{margin-left:auto;font-size:10px;color:var(--dim);}
+.panel .pb{flex:1;overflow:auto;padding:8px;}
+.pb::-webkit-scrollbar,.modal-box::-webkit-scrollbar{width:5px;height:5px;}
+.pb::-webkit-scrollbar-thumb,.modal-box::-webkit-scrollbar-thumb{background:rgba(0,240,255,.25);border-radius:3px;}
+/* 左栏子块 */
+.col{display:flex;flex-direction:column;gap:10px;min-height:0;}
+.blk{flex:1;min-height:0;display:flex;flex-direction:column;border-radius:12px;
+  background:var(--glass);border:1px solid var(--line2);overflow:hidden;}
+.blk .bh{flex:0 0 auto;padding:6px 10px;font-size:11px;color:var(--dim);letter-spacing:1px;display:flex;gap:6px;align-items:center;
+  border-bottom:1px solid var(--line2);background:rgba(0,212,255,.04);}
+.blk .bb{flex:1;overflow:auto;padding:6px 8px;}
+/* 雷达 */
+#radar{display:block;width:100%;height:180px;}
+/* 市场检测 mini charts */
+.minichart{display:block;width:100%;height:44px;}
+.coinrow{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:8px;border:1px solid transparent;}
+.coinrow:hover{background:rgba(0,240,255,.06);border-color:var(--line);}
+.coinrow .sym{font-weight:700;width:52px;font-family:monospace;}
+.coinrow .pct{font-family:monospace;font-size:12px;margin-left:auto;}
+.pct.up{color:var(--ok);}.pct.down{color:var(--err);}
+/* 持仓 / 列表 */
+.row{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:9px;border:1px solid transparent;animation:rowin .45s ease;}
+.row.new{background:linear-gradient(90deg,rgba(0,240,255,.12),transparent 70%);border-color:var(--line);animation:flashrow 1.6s;}
+@keyframes rowin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+@keyframes flashrow{0%,40%{background:linear-gradient(90deg,rgba(0,240,255,.22),transparent)}100%{background:linear-gradient(90deg,rgba(0,240,255,.12),transparent)}}
+.row .sym{font-family:monospace;font-weight:700;font-size:12px;width:64px;}
+.row .mini{flex:1;height:22px;}
+.row .op{font-size:10px;padding:2px 6px;border-radius:6px;}
+.op.buy{color:var(--ok);background:rgba(0,255,163,.12);border:1px solid rgba(0,255,163,.35);}
+.op.sell{color:var(--err);background:rgba(255,77,109,.12);border:1px solid rgba(255,77,109,.35);}
+.op.hold{color:var(--warn);background:rgba(255,201,77,.12);border:1px solid rgba(255,201,77,.35);}
+/* 挂单 */
+.order-grid{display:grid;grid-template-columns:2fr 1fr 1fr 44px;gap:4px;align-items:center;padding:5px 4px;font-size:11px;}
+.order-grid input{background:rgba(0,0,0,.3);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 6px;font-family:monospace;width:100%;}
+.bt{background:linear-gradient(135deg,var(--cyan),var(--blue));color:#04101f;border:none;border-radius:6px;padding:4px 0;font-weight:700;cursor:pointer;box-shadow:0 0 10px rgba(0,240,255,.35);}
+.bt:hover{filter:brightness(1.15);}
+.bt.pill{background:linear-gradient(135deg,var(--cyan),var(--violet));padding:7px 16px;border-radius:10px;font-size:12px;}
+/* 热钱流向 */
+.hot-cards{display:flex;flex-direction:column;gap:8px;}
+.hcard{position:relative;padding:8px;border-radius:10px;background:var(--glass2);border:1px solid var(--line2);overflow:hidden;}
+.hcard.flash::after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;
+  background:linear-gradient(90deg,transparent,rgba(0,240,255,.16),transparent);animation:sheen 1.4s infinite;}
+.hcard .tag{font-size:9px;padding:1px 5px;border-radius:5px;letter-spacing:.5px;}
+.tag.kol{color:#ffffff;background:linear-gradient(135deg,#e94560,#ff7b54);}
+.tag.whale{color:#04101f;background:linear-gradient(135deg,var(--cyan),var(--ok));}
+.hcard .bold{font-family:monospace;font-weight:700;font-size:13px;}
+.hcard .meta{font-size:10px;color:var(--dim);}
+.hcard .money{font-family:monospace;font-size:13px;color:var(--ok);animation:moneyjump .8s;}
+@keyframes moneyjump{0%{transform:scale(1)}50%{transform:scale(1.12)}100%{transform:scale(1)}}
+/* 中央球体 */
+#center{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;}
+#globe{display:block;width:100%;height:100%;min-height:330px;}
+.center-tag{position:absolute;left:12px;top:12px;font-size:11px;color:var(--dim);letter-spacing:1px;}
+.center-tag b{color:var(--cyan);}
+.flowline{position:absolute;width:1px;background:linear-gradient(180deg,transparent,var(--cyan),transparent);opacity:.4;top:0;bottom:0;}
+.flowline.l{left:18%;animation:flow 3s linear infinite;}
+.flowline.r{right:18%;animation:flow 3s linear infinite 1.5s;}
+@keyframes flow{0%{transform:translateY(0)}100%{transform:translateY(100%)}}
+/* 右侧：入库监测 */
+.checkgrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;}
+.check-item{background:var(--glass2);border:1px solid var(--line2);border-radius:10px;padding:7px 9px;position:relative;}
+.check-item .ck{display:flex;align-items:center;gap:6px;font-size:11px;}
+.led{width:8px;height:8px;border-radius:50%;background:var(--dim);}
+.led.pass{background:var(--ok);box-shadow:0 0 8px var(--ok);}
+.led.fail{background:var(--err);box-shadow:0 0 8px var(--err);animation:blink 1s infinite;}
+.bar{height:4px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:6px;overflow:hidden;}
+.bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--cyan),var(--ok));transition:width .8s;}
+.bar i.warn{background:linear-gradient(90deg,var(--warn),var(--err));}
+/* 主动监控 switch */
+.switch-row{display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--line2);}
+.switch-row:last-child{border-bottom:none;}
+.sw{position:relative;width:34px;height:18px;background:rgba(255,255,255,.1);border-radius:20px;cursor:pointer;transition:.2s;}
+.sw.on{background:linear-gradient(90deg,var(--cyan),var(--violet));box-shadow:0 0 10px rgba(0,240,255,.5);}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.2s;}
+.sw.on::after{left:18px;}
+/* 底部 */
+#footer{flex:0 0 158px;display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;}
+.logs{font-family:'SF Mono','Cascadia Code',Consolas,monospace;font-size:10.5px;line-height:1.75;}
+.log-line{color:var(--dim);white-space:nowrap;animation:rowin .35s ease;}
+.log-line.hl{color:var(--cyan);}
+.log-line .t{color:var(--dim2);}
+.log-line .buy{color:var(--ok);}.log-line .sell{color:var(--err);}
+/* 按钮 */
+.btn-top{display:flex;gap:8px;align-items:center;}
+#powerBtn{display:flex;align-items:center;gap:7px;border:none;border-radius:10px;padding:8px 14px;font-weight:700;cursor:pointer;
+  background:linear-gradient(135deg,var(--cyan),var(--violet));color:#04101f;box-shadow:0 0 16px rgba(0,240,255,.4);font-size:12px;letter-spacing:1px;}
+#powerBtn.off{background:linear-gradient(135deg,#1c2b46,#0f1930);color:var(--dim);box-shadow:none;}
+#powerBtn .pulse{width:8px;height:8px;border-radius:50%;background:#04101f;}
+#powerBtn.on .pulse{background:var(--ok);animation:blink 1s infinite;box-shadow:0 0 8px var(--ok);}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:8px 12px;cursor:pointer;font-size:12px;}
+.ghost:hover{border-color:var(--cyan);color:var(--cyan);}
+/* 模态框 */
+.modal{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(4,8,18,.72);backdrop-filter:blur(4px);}
+.modal.show{display:flex;}
+.modal-box{width:min(720px,92vw);max-height:86vh;overflow:auto;border-radius:16px;
+  background:linear-gradient(160deg,rgba(14,22,42,.96),rgba(8,14,30,.97));border:1px solid var(--line);
+  box-shadow:0 0 60px rgba(0,212,255,.22);padding:18px;}
+.modal-head{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
+.modal-head h3{font-size:15px;letter-spacing:1px;}
+.modal-close{margin-left:auto;cursor:pointer;color:var(--dim);font-size:18px;padding:2px 8px;border-radius:8px;}
+.modal-close:hover{color:#fff;background:rgba(255,255,255,.08);}
+#klineCanvas{width:100%;height:300px;}
+.kline-tabs{display:flex;gap:6px;margin:8px 0;}
+.kline-tabs span{padding:3px 10px;border-radius:6px;border:1px solid var(--line2);font-size:11px;cursor:pointer;color:var(--dim);}
+.kline-tabs span.on{border-color:var(--cyan);color:var(--cyan);background:rgba(0,240,255,.08);}
+.hint{font-size:11px;color:var(--dim2);line-height:1.7;border:1px dashed var(--line2);padding:8px;border-radius:8px;}
+.hint b{color:var(--warn);}
+/* 进化日志 */
+#evoLog .log-line .r{color:var(--violet);}
+#evoLog .log-line .a{color:var(--cyan);}
+.title-line{display:flex;align-items:center;gap:8px;}
+.title-line select{background:rgba(0,0,0,.3);border:1px solid var(--line);color:var(--txt);border-radius:6px;font-size:11px;padding:2px 4px;margin-left:auto;}
+</style>
+</head>
+<body>
+<canvas id="fx-bg"></canvas>
+<div id="scanlines"></div>
+<div id="scanbeam"></div>
+
+<div id="app">
+  <!-- ======== 顶栏 ======== -->
+  <header>
+    <div class="brand">
+      <div class="logo">S</div>
+      <div><h1>SOL 一级市场监控 · 多智能体作战中心</h1><small>RECON → RESEARCH → CHART → BRAIN · SELF-EVOLUTION ACTIVE</small></div>
+    </div>
+    <span class="badge live">● LIVE</span>
+    <span class="badge" id="regimeBadge">REGIME: NORMAL</span>
+    <div class="btn-top">
+      <button class="ghost" id="walletBtn">钱包</button>
+      <button class="ghost" id="evoBtn">进化日志</button>
+      <button id="powerBtn" class="on"><span class="pulse"></span><span id="powerTxt">暂停自动交易</span></button>
+    </div>
+    <div class="clock" id="clock">--:--:--</div>
+  </header>
+
+  <!-- ======== 顶部数据栏 ======== -->
+  <section id="topbar">
+    <div class="kpi grad">
+      <div class="lab">总资产</div>
+      <div class="val" id="kpiAsset">$0.00</div>
+      <div class="sub" id="kpiAssetSub">=<span>0</span> SOL</div>
+    </div>
+    <div class="kpi">
+      <div class="lab">可用资金</div>
+      <div class="val" id="kpiFree">$0.00</div>
+      <div class="sub">已扣挂单占用</div>
+    </div>
+    <div class="kpi">
+      <div class="lab">持仓价值</div>
+      <div class="val" id="kpiValue">$0.00</div>
+      <div class="sub" id="kpiValueSub">0 币种</div>
+    </div>
+    <div class="kpi">
+      <div class="lab">今日盈亏</div>
+      <div class="val up" id="kpiPnl">+$0.00</div>
+      <div class="sub" id="kpiPnlSub">+0.00%</div>
+    </div>
+    <div class="kpi">
+      <div class="lab">持仓总数</div>
+      <div class="val" id="kpiHolds">0</div>
+      <div class="sub">当前持仓 / 历史</div>
+    </div>
+  </section>
+
+  <!-- ======== 主三栏 ======== -->
+  <div id="main">
+
+    <!-- 左栏 -->
+    <div class="col">
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>扫描雷达 · 链上侦查</div>
+        <canvas id="radar"></canvas>
+      </div>
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>市场检测 · BTC/ETH/SOL</div>
+        <div id="marketCharts"></div>
+      </div>
+      <div class="blk">
+        <div class="bh"><span class="dot"></span>持仓列表 · 操作建议</div>
+        <div class="bb" id="holdList"></div>
+      </div>
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>挂单执行面板</div>
+        <div class="bb">
+          <div class="order-grid">
+            <input id="ordSym" value="SOL/USDC" style="font-size:11px"/>
+            <input id="ordPrice" type="number" placeholder="价格" value="0.00042"/>
+            <input id="ordQty" type="number" placeholder="数量" value="1e8"/>
+            <button class="bt" onclick="placeOrder()">下单</button>
+          </div>
+          <div id="orderBook" style="margin-top:6px"></div>
+        </div>
+      </div>
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>热钱动向 · KOL / 聪明钱</div>
+        <div class="bb hot-cards" id="hotCards"></div>
+      </div>
+    </div>
+
+    <!-- 中央全息球体 -->
+    <div class="panel holo" id="center">
+      <div class="center-tag">中央指挥大脑 <b id="brainState">ANALYZING</b></div>
+      <canvas id="globe"></canvas>
+      <div class="flowline l"></div>
+      <div class="flowline r"></div>
+      <div id="brainTip" style="position:absolute;bottom:14px;font-size:11px;color:var(--dim);text-align:center;letter-spacing:1px"></div>
+    </div>
+
+    <!-- 右栏 -->
+    <div class="col">
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>入库监测 · 安全检测流水线</div>
+        <div class="bb checkgrid" id="checkGrid"></div>
+      </div>
+      <div class="blk">
+        <div class="bh"><span class="dot"></span>扫描日志 · RECON</div>
+        <div class="bb logs" id="scanLog"></div>
+      </div>
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>持仓与历史 · 角色贡献度</div>
+        <div class="bb" id="histList"></div>
+      </div>
+      <div class="blk" style="flex:0 0 auto">
+        <div class="bh"><span class="dot"></span>主动监控 · 钱包/资金流</div>
+        <div class="bb" id="watchList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 底部 ======== -->
+  <section id="footer">
+    <div class="panel">
+      <div class="ph"><span class="dot"></span>执行日志 · 全链路可追溯<span class="x">买入/卖出/止盈</span></div>
+      <div class="pb logs" id="execLog"></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><span class="dot"></span>TG 推送 · 告警开关<span class="x">telegram</span></div>
+      <div class="pb" id="tgPanel"></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><span class="dot"></span>今日进化日志<span class="x">self-evolution</span></div>
+      <div class="pb logs" id="evoLog"></div>
+    </div>
+  </section>
+</div>
+
+<!-- 钱包模态框 -->
+<div class="modal" id="walletModal">
+  <div class="modal-box">
+    <div class="modal-head"><h3>🔐 钱包管理</h3><span class="modal-close" onclick="hideModal('walletModal')">✕</span></div>
+    <div class="hint" style="margin-bottom:12px"><b>安全提示：</b>私钥/助记词仅通过 Web Crypto API 在浏览器本地 AES-GCM 加密存储（Key 留在内存），<b>绝不上传服务器</b>。交易签名全部在前端完成。可随时「一键清除本地数据」。</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div><label style="font-size:11px;color:var(--dim)">钱包地址（只读演示）</label>
+        <input id="walletAddr" style="width:100%;margin-top:4px;background:rgba(0,0,0,.3);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px;font-family:monospace;font-size:11px" placeholder="Gk8...M3x (导入后显示)"/></div>
+      <div><label style="font-size:11px;color:var(--dim)">余额</label>
+        <div id="walletBal" style="font-family:monospace;font-size:16px;color:var(--ok);margin-top:6px">$0.00</div></div>
+    </div>
+    <textarea id="walletSecret" placeholder="粘贴私钥 或 助记词（12/24个单词）…" style="width:100%;height:70px;margin-top:10px;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px;font-family:monospace;font-size:11px"></textarea>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button class="bt pill" style="flex:1" onclick="importWallet()">导入并加密存储（本地）</button>
+      <button class="bt pill" style="flex:1;background:linear-gradient(135deg,var(--err),#b03050)" onclick="clearWallet()">一键清除本地数据</button>
+    </div>
+  </div>
+</div>
+
+<!-- K线模态框 -->
+<div class="modal" id="klineModal">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="klTitle">— — K线</h3><span class="modal-close" onclick="hideModal('klineModal')">✕</span></div>
+    <div class="kline-tabs" id="klTabs">
+      <span data-tf="1m">1m</span><span data-tf="5m" class="on">5m</span><span data-tf="15m">15m</span><span data-tf="1h">1h</span><span data-tf="4h">4h</span><span data-tf="1D">1D</span>
+    </div>
+    <canvas id="klineCanvas"></canvas>
+    <div class="hint" style="margin-top:10px">📡 真实模式将优先 <b>Birdeye</b>（失败降级 <b>DexScreener</b>），WebSocket/短轮询实时同步。当前为演示数据流。</div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   SOL 一级市场监控平台 · 前端逻辑
+   分区说明：
+   1. RealBridge   —— 真实 API 对接层（DexScreener/Birdeye/Helius/GMGN/LLM）
+                      默认走演示引擎(DemoEngine)，接入后端时把 dataSource 切为 'real'
+   2. DemoEngine   —— 演示数据引擎（仅用于界面原型可视化，见文档第一步）
+   3. 渲染/交互/初始化
+   ============================================================ */
+'use strict';
+/* ---------- 1. RealBridge: 真实 API 对接层 ----------
+   默认 dataSource='demo'（原型可视化）。部署第二步 Python 后端后，
+   把 dataSource 改为 'real' 并配置 cfg.serverUrl（如 https://你的域名:8000），
+   界面零改动即可接入真实“侦查→调研→图表→大脑”流水线。 */
+const RealBridge = {
+  dataSource: 'demo', // 'demo' | 'real'
+  cfg: {
+    serverUrl: '',    // 后端地址，例如 'http://127.0.0.1:8000'
+    dexScreener: 'https://api.dexscreener.com/latest/dex/tokens/{address}',
+    birdeye: 'https://public-api.birdeye.so/defi/token_security?address={address}', // 需 X-API-KEY
+    heliusRpc: '',      // https://mainnet.helius-rpc.com/?api-key=xxx
+    gmgn: '',           // GMGN 可选补充，限流自动降级
+    llm: '/api/llm/advise' // 后端 LLM 研判接口（大脑）
+  },
+  // 统一 fetch 封装：超时 + 错误剥离。
+  async _get(url, headers = {}) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const r = await fetch(url, { headers: { Accept: 'application/json', ...headers }, signal: ctrl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  },
+  async _post(url, body) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: ctrl.signal
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data && data.error ? data.error : 'HTTP ' + r.status);
+      return data;
+    } finally { clearTimeout(t); }
+  },
+  // [接口1] 输入合约地址 → 触发 侦查→调研→图表→大脑 流水线（后端真实多智能体）
+  async analyzeAddress(address) {
+    if (this.dataSource === 'demo') throw new Error('DEMO 模式：切换 dataSource="real" 并配置 serverUrl 后触发真实流水线');
+    return this._post(this.cfg.serverUrl + '/api/v1/scan', { address: address });
+  },
+  // [接口2] 策略文本学习 → 大脑解析入库
+  async learnStrategy(text) {
+    if (this.dataSource === 'demo') throw new Error('DEMO 模式：切换 dataSource="real" 后提交策略');
+    return this._post(this.cfg.serverUrl + '/api/v1/strategy/learn', { text: text });
+  },
+  // K线：后端 GeckoTerminal 真实 OHLC（real 模式）
+  async fetchKline(pool, tf) {
+    if (this.dataSource === 'demo') throw new Error('DEMO');
+    const url = `${this.cfg.serverUrl}/api/v1/kline?pool=${encodeURIComponent(pool)}&tf=${encodeURIComponent(tf)}`;
+    return this._get(url);
+  },
+  // Telegram 推送开关（真实模式走后端推送服务）
+  tgEnabled: () => true
+};
+/* ---------- 通用工具 ---------- */
+const $ = (s) => document.querySelector(s);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const ri = (a, b) => Math.floor(rnd(a, b + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pick = (arr) => arr[ri(0, arr.length - 1)];
+function fmtMoney(v) { return (v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(1) + 'K' : '$' + v.toFixed(2)); }
+function fmtNum(v) { return v.toLocaleString('en-US', { maximumFractionDigits: 0 }); }
+function fmtC(v, dec = 2, sign = true) {
+  const s = sign && v > 0 ? '+' : ''; return s + v.toFixed(dec);
+}
+function timeStr() { return new Date().toTimeString().slice(0, 8); }
+/* 尾部追加 & 顶部插入日志（新条目顶部插入+高亮） */
+function logEl(id, html, topInsert = true) {
+  const box = $(id); const el = document.createElement('div');
+  el.className = 'log-line hl'; el.innerHTML = html;
+  if (topInsert) { box.prepend(el); while (box.children.length > 120) box.removeChild(box.lastChild); }
+  else { box.appendChild(el); while (box.children.length > 120) box.removeChild(box.firstChild); }
+  setTimeout(() => { el.classList.remove('hl'); }, 1500);
+}
+/* 数字跳动（KPI 大数字） */
+function tweenVal(el, to, fmt, colorMode = false) {
+  const from = parseFloat(el.dataset.v || '0'); const start = performance.now(); const dur = 650;
+  function step(now) {
+    const k = clamp((now - start) / dur, 0, 1); const e = 1 - Math.pow(1 - k, 3);
+    const cur = from + (to - from) * e; el.textContent = fmt(cur);
+    if (colorMode) el.className = 'val ' + (cur >= 0 ? 'up' : 'down');
+    if (k < 1) requestAnimationFrame(step); else el.dataset.v = to;
+  }
+  requestAnimationFrame(step);
+}
+/* ---------- 2. DemoEngine：演示数据引擎（原型可视化用，接入真实 API 后由 RealBridge 替换） ---------- */
+const DemoEngine = {
+  symbols: ['SOL/USDC', 'BONK/USDC', 'WIF/USDC', 'JUP/USDC', 'PYTH/USDC', 'JTO/USDC', 'TNSR/USDC', 'KMNO/USDC', 'POPCAT/USDC', 'MEW/USDC'],
+  coins: {}, btc: 300, eth: 230, sol: 175, tick: 0,
+  kols: ['@RealEstate_W', '@MemeLordSS', '@OnChainAlpha', '@SolWhale', '@DegenTraderX'],
+  walletAddr: '',
+  init() {
+    this.btc = rnd(95e3, 105e3); this.eth = rnd(3200, 3600); this.sol = rnd(160, 195);
+    this.symbols.forEach((s, i) => {
+      this.coins[s] = {
+        price: rnd(0.0001, 2.4) * Math.pow(10, i % 3), pct: rnd(-12, 18),
+        hist: [], holders: ri(3000, 90000), mcap: rnd(2e6, 900e6),
+        liq: rnd(0.4, 4) * 1e6, vol: rnd(0.5, 30) * 1e6,
+        locked: rnd(0.4, 0.95), score: rnd(55, 96), ageMin: ri(8, 2900)
+      };
+      for (let j = 0; j < 40; j++) this.coins[s].hist.push(this.coins[s].price * (1 + (j - 20) * 0.006 + rnd(-0.03, 0.03)));
+    });
+  },
+  step() {
+    this.tick++;
+    this.btc *= 1 + rnd(-0.008, 0.008); this.eth *= 1 + rnd(-0.01, 0.01); this.sol *= 1 + rnd(-0.014, 0.014);
+    Object.values(this.coins).forEach((c) => {
+      const drift = rnd(-0.014, 0.016); c.price *= 1 + drift; c.pct = clamp(c.pct + drift * 12 + rnd(-0.4, 0.4), -25, 45);
+      c.hist.push(c.price); if (c.hist.length > 40) c.hist.shift();
+    });
+  }
+};
+/* ---------- 粒子背景 ---------- */
+class ParticleBG {
+  constructor(canvas) { this.cv = canvas; this.ctx = canvas.getContext('2d'); this.parts = []; this.dpr = window.devicePixelRatio || 1; this.resize(); this.spawn(70); }
+  resize() { this.cv.width = innerWidth * this.dpr; this.cv.height = innerHeight * this.dpr; this.cv.style.width = innerWidth + 'px'; this.cv.style.height = innerHeight + 'px'; }
+  spawn(n) { for (let i = 0; i < n; i++) this.parts.push({ x: Math.random() * this.cv.width, y: Math.random() * this.cv.height, r: rnd(.4, 1.6), vx: rnd(-.3, .3), vy: rnd(-.18, .18), a: rnd(.15, .7), p: Math.random() * Math.PI * 2 }); }
+  draw(t) {
+    const { ctx, cv } = this; ctx.clearRect(0, 0, cv.width, cv.height);
+    for (const p of this.parts) {
+      p.x += p.vx; p.y += p.vy; p.a = .25 + Math.sin(t / 900 + p.p) * .2;
+      if (p.x < 0 || p.x > cv.width) p.vx *= -1; if (p.y < 0 || p.y > cv.height) p.vy *= -1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * this.dpr, 0, 7); ctx.fillStyle = `rgba(0,220,255,${p.a})`; ctx.fill();
+    }
+    for (let i = 0; i < this.parts.length; i++) for (let j = i + 1; j < this.parts.length; j++) {
+      const a = this.parts[i], b = this.parts[j], dx = a.x - b.x, dy = a.y - b.y; const d2 = dx * dx + dy * dy;
+      if (d2 < 130 * 130) { ctx.strokeStyle = `rgba(0,180,255,${.10 * (1 - d2 / (130 * 130))})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+    }
+  }
+}
+</script>
+<script>
+/* ============================================================
+   Canvas 渲染层：雷达 / 全息球体 / 迷你走势 / K线
+   ============================================================ */
+function setupCanvas(id) { const c = $(id), dpr = window.devicePixelRatio || 1, w = c.clientWidth || 300, h = c.clientHeight || 200; c.width = w * dpr; c.height = h * dpr; c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0); return { c, ctx: c.getContext('2d'), w, h }; }
+const circle = (ctx, x, y, r, col) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = col; ctx.fill(); };
+
+/* ---- 扫描雷达 ---- */
+function renderRadar(t) {
+  const { c, ctx, w, h } = setupCanvas('radar'); const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 14;
+  ctx.clearRect(0, 0, w, h);
+  // 环 + 十字
+  ctx.strokeStyle = 'rgba(0,240,255,.18)'; ctx.lineWidth = 1;
+  [1, .72, .44].forEach((r, i) => { ctx.beginPath(); ctx.arc(cx, cy, R * r, 0, 7); ctx.stroke(); });
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  // 脉冲扩散
+  const pulse = (t / 1400) % 1;
+  for (let i = 0; i < 4; i++) {
+    const pp = (pulse + i / 4) % 1; ctx.strokeStyle = `rgba(0,240,255,${.5 * (1 - pp)})`;
+    ctx.beginPath(); ctx.arc(cx, cy, R * pp, 0, 7); ctx.stroke();
+  }
+  // 旋转扫描线 + 扇形光
+  const ang = t / 1200;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, ang - .4, ang); ctx.closePath();
+  ctx.fillStyle = 'rgba(0,240,255,.13)'; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
+  ctx.strokeStyle = 'rgba(0,240,255,.85)'; ctx.lineWidth = 1.5; ctx.stroke();
+  // 被扫描到的光点
+  for (let i = 0; i < 12; i++) {
+    let pr = R * (0.25 + (i * 0.061) % 0.75), pa = i * 1.71 + Math.sin(t / 2600 + i) * 0.25;
+    const x = cx + Math.cos(pa) * pr, y = cy + Math.sin(pa) * pr;
+    circle(ctx, x, y, 1.6, 'rgba(0,255,163,.95)');
+    if (Math.sin(pa - ang + Math.PI * 4) > .86) { ctx.strokeStyle = 'rgba(255,150,0,.8)'; ctx.beginPath(); ctx.arc(x, y, 5 + Math.sin(t / 200) * 1.5, 0, 7); ctx.stroke(); }
+  }
+  ctx.font = '9px monospace'; ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillText('LIVE CHAIN SCAN', 8, h - 6);
+}
+
+/* ---- 全息数据球体（Canvas 2D 伪3D：旋转球面点云 + 轨道环 + 粒子） ---- */
+function buildGlobe(W, H) {
+  const pts = [];
+  for (let i = 0; i < 120; i++) { const u = Math.random() * Math.PI * 2, v = Math.acos(rnd(-1, 1)); pts.push([u, v]); }
+  const links = []; for (let i = 0; i < 70; i++) links.push([ri(0, pts.length - 1), ri(0, pts.length - 1)]);
+  let angle = 0;
+  return function draw(t) {
+    const ctx = $('globe').getContext('2d'); const { w, h } = { w: W, h: H };
+    ctx.clearRect(0, 0, w, h); const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 52;
+    angle += 0.004;
+    // 背景光晕
+    const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, R * 1.5);
+    grad.addColorStop(0, 'rgba(0,212,255,.16)'); grad.addColorStop(.7, 'rgba(123,47,247,.07)'); grad.addColorStop(1, 'transparent');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+    // 轨道环（旋转椭圆）
+    for (let k = 0; k < 3; k++) {
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(angle * (k + 1) * 0.6 + k);
+      ctx.strokeStyle = `rgba(0,240,255,${.28 - k * .06})`; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(0, 0, R * 1.04, R * .38, 0, 0, 7); ctx.stroke(); ctx.restore();
+    }
+    // 投影点云（伪3D旋转：绕 Y 轴）
+    ctx.save(); ctx.translate(cx, cy);
+    const cosA = Math.cos(angle), sinA = Math.sin(angle); let vis = [];
+    for (const [u, v] of pts) {
+      const x = Math.sin(v) * Math.cos(u), y = Math.cos(v), z = Math.sin(v) * Math.sin(u);
+      const rx = x * cosA + z * sinA, rz = -x * sinA + z * cosA;
+      if (rz > -0.05) { const px = rx * R, py = y * R; const depth = (rz + 1) / 2; vis.push([px, py, depth]); }
+    }
+    // 连线（仅深层面，轻）
+    for (const [ia, ib] of links) {
+      const a = vis[ia], b = vis[ib]; if (!a || !b) continue;
+      ctx.strokeStyle = `rgba(0,240,255,${(a[2] * b[2]) * .22})`; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    // 节点
+    for (const [px, py, depth] of vis) { const a = 0.25 + depth * 0.65; circle(ctx, px, py, 1 + depth * 1.5, `rgba(0,240,255,${a})`); }
+    ctx.restore();
+    // 外圈发光环
+    ctx.strokeStyle = 'rgba(0,240,255,.48)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,240,255,.14)'; ctx.beginPath(); ctx.arc(cx, cy, R + 6, 0, 7); ctx.stroke();
+    // 环绕粒子（沿轨道）
+    for (let i = 0; i < 14; i++) {
+      const pa = t / 900 + i * 0.45; const rr = R * 1.05;
+      circle(ctx, cx + Math.cos(pa) * rr, cy + Math.sin(pa) * rr * .34, 2, `rgba(255,255,255,${.5 + Math.sin(t / 300 + i) * .3})`);
+    }
+    // 状态文字
+    ctx.font = '10px monospace'; ctx.fillStyle = 'rgba(125,147,183,.9)'; ctx.textAlign = 'center';
+    ctx.fillText('✦ CENTRAL BRAIN ✦', cx, cy - R - 18);
+    ctx.fillStyle = 'rgba(0,240,255,.6)'; ctx.fillText('AGENTS: 4 · EVOLUTION ENABLED', cx, cy + R + 22); ctx.textAlign = 'left';
+  };
+}
+
+/* ---- 迷你走势线 ---- */
+function drawSpark(cc, data, up) {
+  const dpr = window.devicePixelRatio || 1; const w = cc.clientWidth, h = cc.clientHeight;
+  cc.width = w * dpr; cc.height = h * dpr; const ctx = cc.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!data || data.length < 2) return; ctx.clearRect(0, 0, w, h);
+  const mn = Math.min(...data), mx = Math.max(...data), rg = (mx - mn) || 1;
+  ctx.beginPath(); data.forEach((v, i) => { const x = (i / (data.length - 1)) * w, y = h - 3 - (v - mn) / rg * (h - 7); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.strokeStyle = up ? 'rgba(0,255,163,.9)' : 'rgba(255,77,109,.9)'; ctx.lineWidth = 1.3; ctx.stroke();
+  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+  const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, up ? 'rgba(0,255,163,.16)' : 'rgba(255,77,109,.16)'); g.addColorStop(1, 'transparent');
+  ctx.fillStyle = g; ctx.fill();
+}
+
+/* ---- K线图 ---- */
+let klSymbol = 'BONK/USDC', klTF = '5m';
+function genKlines(sym, tf) {
+  const base = DemoEngine.coins[sym] ? DemoEngine.coins[sym].price : 0.001;
+  const off = { '1m': 30, '5m': 48, '15m': 60, '1h': 90, '4h': 150, '1D': 260 }[tf] || 60;
+  const arr = []; let p = base * (1 + rnd(-off / 100, off / 100));
+  for (let i = 0; i < 64; i++) { const c = p * (1 + rnd(-off / 100, off / 100)); arr.push({ o: p, c, h: Math.max(p, c) * (1 + rnd(0, off / 1500)), l: Math.min(p, c) * (1 - rnd(0, off / 1500)) }); p = c; }
+  return arr;
+}
+function drawKline() {
+  const { c, ctx, w, h } = setupCanvas('klineCanvas'); ctx.clearRect(0, 0, w, h);
+  const k = genKlines(klSymbol, klTF);
+  const padL = 46, padR = 10, padT = 10, padB = 22, cw = w - padL - padR, ch = h - padT - padB;
+  let mn = Infinity, mx = -Infinity; k.forEach(x => { mn = Math.min(mn, x.l); mx = Math.max(mx, x.h); });
+  const rg = (mx - mn) || 1, slot = cw / k.length, bw = Math.max(2, slot * .62);
+  ctx.strokeStyle = 'rgba(0,240,255,.16)'; ctx.beginPath();
+  for (let g = 0; g <= 4; g++) { const gy = padT + ch * g / 4; ctx.moveTo(padL, gy); ctx.lineTo(w - padR, gy); }
+  ctx.stroke();
+  k.forEach((x, i) => {
+    const x0 = padL + i * slot + slot / 2, yc = padT + ch * (1 - (x.c - mn) / rg), yo = padT + ch * (1 - (x.o - mn) / rg);
+    const yh = padT + ch * (1 - (x.h - mn) / rg), yl = padT + ch * (1 - (x.l - mn) / rg);
+    const up = x.c >= x.o, col = up ? 'rgba(0,255,163,.95)' : 'rgba(255,77,109,.95)';
+    ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x0, yl); ctx.lineTo(x0, yh); ctx.stroke();
+    ctx.fillStyle = col; ctx.fillRect(x0 - bw / 2, Math.min(yc, yo), bw, Math.max(1.5, Math.abs(yc - yo)));
+  });
+  // 价格轴
+  ctx.fillStyle = 'rgba(125,147,183,.8)'; ctx.font = '9px monospace';
+  for (let g = 0; g <= 4; g++) { const v = mx - rg * g / 4; ctx.fillText(v.toPrecision(5), 2, padT + ch * g / 4 + 3); }
+  ctx.fillStyle = 'rgba(0,240,255,.7)'; ctx.fillText(klSymbol + ' · ' + klTF, padL, h - 6);
+}
+</script>
+<script>
+/* ============================================================
+   面板渲染 + 交互 + 主循环（演示数据流驱动界面原型）
+   ============================================================ */
+const AGENTS = ['RECON', 'RESEARCH', 'CHART', 'BRAIN'];
+const agentColor = { RECON: 'var(--cyan)', RESEARCH: 'var(--ok)', CHART: 'var(--warn)', BRAIN: 'var(--violet)' };
+
+/* ---- 顶部 KPI ---- */
+function renderKPI() {
+  const t = JSON.parse(JSON.stringify(Object.values(DemoEngine.coins).slice(0, 5)));
+  const val = t.reduce((s, c) => s + c.price * 1e8, 0);
+  const base = DemoEngine.holdBase || (DemoEngine.holdBase = 41820 + rnd(-200, 200));
+  const asset = base + val * 0.3; const free = asset * rnd(.48, .52); const heldVal = asset - free;
+  const pnl = asset - base; const pnlPct = pnl / base * 100;
+  tweenVal($('#kpiAsset'), asset, v => fmtMoney(v));
+  tweenVal($('#kpiFree'), free, v => fmtMoney(v));
+  tweenVal($('#kpiValue'), heldVal, v => fmtMoney(v));
+  tweenVal($('#kpiPnl'), pnl, v => fmtC(v, 2, true), true);
+  $('#kpiPnlSub').textContent = fmtC(pnlPct, 2) + '%';
+  $('#kpiAssetSub').innerHTML = '=<span>' + (asset / DemoEngine.sol).toFixed(0) + '</span> SOL';
+  $('#kpiValueSub').textContent = Object.keys(DemoEngine.coins).length + ' 币种';
+  $('#kpiHolds').textContent = ri(6, 14);
+}
+
+/* ---- 市场检测：三条 mini chart（BTC/ETH/SOL） ---- */
+function renderMarket() {
+  const box = $('#marketCharts'); if (!box.dataset.built) {
+    box.dataset.built = '1';
+    const defs = [['BTC', () => DemoEngine.btc], ['ETH', () => DemoEngine.eth], ['SOL', () => DemoEngine.sol]];
+    box.innerHTML = defs.map(([n]) => `
+      <div class="coinrow"><span class="sym" style="color:var(--cyan)">${n}</span>
+      <canvas class="minichart" id="mc${n}"></canvas>
+      <span class="pct up" id="mcp${n}">+0.00%</span></div>`).join('');
+    window._mhist = { BTC: [], ETH: [], SOL: [] };
+  }
+  const list = [['BTC', DemoEngine.btc, 300], ['ETH', DemoEngine.eth, 400], ['SOL', DemoEngine.sol, 100]];
+  list.forEach(([n, v, base]) => {
+    const h = window._mhist[n]; h.push(v); if (h.length > 40) h.shift();
+    const pct = (v - base) / base * 100;
+    const el = $('#mcp' + n); el.textContent = fmtC(pct, 2) + '%'; el.className = 'pct ' + (pct >= 0 ? 'up' : 'down');
+    drawSpark($('#mc' + n), h, pct >= 0);
+  });
+}
+
+/* ---- 持仓列表 ---- */
+let holdCache = [];
+function renderHolds() {
+  const box = $('#holdList');
+  const coins = Object.values(DemoEngine.coins).slice(0, 9);
+  let html = '';
+  coins.forEach((c, i) => {
+    const sym = DemoEngine.symbols[i]; const op = c.pct > 6 ? 'buy' : c.pct < -7 ? 'sell' : 'hold';
+    const opTxt = c.pct > 6 ? '买入' : c.pct < -7 ? '减持' : '持有';
+    html += `<div class="row${holdCache.includes(sym) ? '' : ' new'}" style="cursor:pointer" onclick="openKline('${sym}')">
+      <span class="sym">${sym}</span>
+      <canvas class="mini" id="spk${sym.replace('/', '')}"></canvas>
+      <span class="pct ${c.pct >= 0 ? 'up' : 'down'}">${fmtC(c.pct, 1)}%</span>
+      <span class="op ${op}">${opTxt}</span></div>`;
+  });
+  box.innerHTML = html;
+  coins.forEach((c, i) => { const sym = DemoEngine.symbols[i]; drawSpark($('#spk' + sym.replace('/', '')), c.hist, c.pct >= 0); });
+  holdCache = coins.map((_, i) => DemoEngine.symbols[i]);
+}
+
+/* ---- 热钱动向 ---- */
+let hotCount = 0;
+function renderHot() {
+  const box = $('#hotCards'); const isKol = hotCount % 2 === 0; hotCount++;
+  const sym = pick(DemoEngine.symbols);
+  if (isKol) {
+    const kol = pick(DemoEngine.kols); const gain = rnd(4, 60);
+    box.prepend(`<div class="hcard flash"><div style="display:flex;gap:6px;align-items:center">
+      <span class="tag kol">KOL喊单</span><span class="bold">${sym}</span><span class="meta">${timeStr()}</span>
+      <span style="margin-left:auto" class="pct up">+${gain.toFixed(1)}%</span></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
+      <span style="font-size:15px;filter:drop-shadow(0 0 4px var(--cyan))">⚡</span>
+      <span class="meta">${kol} 喊单 · 胜率 ${ri(55, 92)}%</span>
+      <span class="money">+$${rnd(8e4, 9e5).toFixed(0)}</span></div></div>`);
+  } else {
+    const amt = rnd(5e4, 8e5);
+    box.prepend(`<div class="hcard flash"><div style="display:flex;gap:6px;align-items:center">
+      <span class="tag whale">聪明钱买入</span><span class="bold">${sym}</span><span class="meta">${timeStr()}</span>
+      <span style="margin-left:auto" class="meta">持有 ${ri(2, 96)}h</span></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
+      <span class="money">$${fmtNum(amt)}</span><span class="meta">0x${ri(2, 9)}f${arrayHex(4)}…${arrayHex(4)}</span>
+      <span style="margin-left:auto" class="meta" style="color:var(--ok)">胜率 ${ri(78, 97)}%</span></div></div>`);
+  }
+  while (box.children.length > 8) box.removeChild(box.lastChild);
+}
+function arrayHex(n) { let s = ''; for (let i = 0; i < n; i++) s += '0123456789abcdef'[ri(0, 15)]; return s; }
+
+/* ---- 入库监测 ---- */
+const CHECKS = [['蜜罐检测', 'pass', 100], ['开发者权限', 'pass', 100], ['流动性锁定', 'pass', 88], ['集中度 ≤ 35%', 'pass', 100], ['持币人数 ≥ 2k', 'pass', 74], ['刷量识别', 'pass', 100], ['合约审计', 'warn', 62], ['数据源健康', 'pass', 96]];
+function renderChecks() {
+  $('#checkGrid').innerHTML = CHECKS.map(([name, st, v]) => {
+    const val = clamp(v + ri(-6, 6), 5, 100);
+    return `<div class="check-item"><div class="ck"><span class="led ${st}"></span>${name}</div>
+      <div class="bar"><i class="${st}" style="width:${val}%"></i></div></div>`;
+  }).join('');
+}
+
+/* ---- 扫描 / 执行 / 进化 日志 ---- */
+function feedScan() {
+  const sym = pick(DemoEngine.symbols);
+  const msgs = [
+    `[${timeStr()}] <span class="t">RECON</span> 扫描到 ${sym} 市值 $${fmtNum(DemoEngine.coins[sym].mcap)} · 通过安全过滤`,
+    `[${timeStr()}] <span class="t">RECON</span> 剔除蜜罐地址 0x${arrayHex(6)}… · 原因: 不可卖出`,
+    `[${timeStr()}] <span class="t">RESEARCH</span> ${sym} 大户吸入 ${fmtMoney(rnd(2e5, 2e6))} · 集中度 ${ri(8, 30)}%`,
+    `[${timeStr()}] <span class="t">CHART</span> ${sym} 突破 ${ri(2, 6)} 分钟均线 · 量能放大 ${rnd(1.2, 4.5).toFixed(1)}x`,
+    `[${timeStr()}] <span class="t">BRAIN</span> ${sym} 评分 ${ri(72, 96)} · 建议: ${pick(['小仓试错', '跟踪观察', '优先介入', '等待回踩'])}`
+  ];
+  logEl('#scanLog', pick(msgs), true);
+}
+function feedExec() {
+  const act = pick(['买入', '卖出', '止盈', '止损']); const sym = pick(DemoEngine.symbols);
+  const pnl = act === '买入' ? '' : ` · 盈亏 ${act === '止盈' ? '+' : act === '止损' ? '-' : ''}$${rnd(500, 40000).toFixed(0)}`;
+  logEl('#execLog', `[${timeStr()}] <span class="${act === '买入' ? 'buy' : act === '卖出' ? '' : 'sell'}">${act}</span> ${sym} · $${fmtNum(rnd(2000, 9e5))}${pnl}`, true);
+}
+const EVO_ROLE = ['RECON', 'RESEARCH', 'CHART', 'BRAIN'];
+function feedEvo() {
+  const role = pick(EVO_ROLE);
+  const actions = {
+    RECON: `集中度上限 ${ri(28, 40)}% → ${ri(31, 44)}% | 持币门槛 ${ri(1800, 3200)} → ${ri(1900, 3400)}`,
+    RESEARCH: `KOL权重w ${rnd(.5, .8).toFixed(2)} → ${rnd(.6, .9).toFixed(2)} | 聪明钱胜率阈值 ${ri(70, 80)}% → ${ri(73, 85)}%`,
+    CHART: `EMA窗口 ${pick([12, 21, 26])} → ${pick([12, 21, 26])} | 量比阈值 ${rnd(1.5, 2.5).toFixed(1)} → ${rnd(1.8, 3.0).toFixed(1)}`,
+    BRAIN: `老币权重 ${rnd(.55, .65).toFixed(2)} → ${rnd(.58, .7).toFixed(2)} | 新币参与度 ${rnd(.2, .4).toFixed(2)} → ${rnd(.15, .35).toFixed(2)}`
+  };
+  logEl('#evoLog', `[${timeStr()}] <span class="a">${role}</span> 自我进化 | ${actions[role]}`, true);
+}
+function feedBrain() {
+  const sym = pick(DemoEngine.symbols);
+  const tips = [
+    `BRAIN 决策: ${sym} → 买入 300 SOL · 参考[侦查0.9 调研0.8 图表0.85]`,
+    `BRAIN 决策: 止盈 ${sym} 半仓 · 触发量能背离`,
+    `BRAIN 决策: 回踩加仓 ${sym} · 聪明钱连续 3 天净流入`
+  ];
+  $('#brainTip').textContent = pick(tips);
+}
+
+/* ---- 持仓与历史 / 主动监控 ---- */
+function renderHist() {
+  const cur = ri(6, 13);
+  $('#histList').innerHTML = `<div class="row"><span class="sym">当前持仓</span><span class="pct up" style="margin-left:auto">${cur}</span></div>
+    <div class="row"><span class="sym">历史平仓</span><span class="pct" style="margin-left:auto">${ri(45, 90)}</span></div>
+    <div class="row"><span class="sym">累计胜率</span><span class="pct up" style="margin-left:auto">${ri(52, 74)}%</span></div>
+    <div class="row"><span class="sym">盈亏比</span><span class="pct up" style="margin-left:auto">${(rnd(1.1, 2.4)).toFixed(2)}</span></div>
+    <div style="margin-top:6px;font-size:10px;color:var(--dim2)">角色贡献度 · RECON ${ri(20, 40)}% · RESEARCH ${ri(15, 35)}% · CHART ${ri(15, 35)}% · BRAIN ${ri(5, 20)}%</div>`;
+}
+function renderWatch() {
+  const defs = [['巨鲸钱包', ri(3, 12)], ['开发者钱包', ri(1, 6)], ['狙击钱包', ri(0, 8)], ['交易所流入', ri(2, 15)]];
+  $('#watchList').innerHTML = defs.map(([n, cnt]) => `
+    <div class="switch-row"><span style="width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 6px var(--cyan)"></span>
+      <span style="flex:1">${n}</span><span style="font-family:monospace;color:var(--dim)">${cnt}</span>
+      <span class="sw on" onclick="this.classList.toggle('on')"></span></div>`).join('');
+}
+
+/* ---- TG 推送 ---- */
+function renderTG() {
+  const defs = ['买入信号', '卖出信号', '止盈止损', '大盘异动', '政策新闻', '量能异常', '对称结构'];
+  $('#tgPanel').innerHTML = defs.map(n => `
+    <div class="switch-row"><span style="width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 6px var(--ok)"></span>
+      <span style="flex:1">${n}</span><span class="sw on" onclick="this.classList.toggle('on')"></span></div>`).join('') +
+    `<div style="margin-top:6px;font-size:10px;color:var(--dim2)">TG BOT: 925627…HHg · chat 2058313485 · 冷却 5min</div>`;
+}
+
+/* ---- 挂单 ---- */
+function placeOrder() {
+  const sym = $('#ordSym').value || 'SOL/USDC'; const qty = $('#ordQty').value || '1e8';
+  logEl('#execLog', `[${timeStr()}] <span class="buy">挂单</span> ${sym} · ${fmtNum(parseFloat(qty))} @ $${$('#ordPrice').value}`, false);
+}
+function renderBook() {
+  const rows = []; for (let i = 0; i < 4; i++) rows.push(`<div class="row" style="padding:4px"><span class="sym" style="font-size:11px">${pick(DemoEngine.symbols)}</span><span style="color:var(--dim);font-size:11px;margin-left:auto">${pick(['已成交', '已成交', '待成交', '已撤单'])}</span></div>`);
+  $('#orderBook').innerHTML = rows.join('');
+}
+
+/* ---- 钱包（Web Crypto 本地加密，AES-GCM，密钥仅存内存） ---- */
+let walletKey = null;
+async function importWallet() {
+  const sec = $('#walletSecret').value.trim(); if (!sec) { alert('请输入私钥或助记词'); return; }
+  try {
+    walletKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const enc = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, walletKey, new TextEncoder().encode(sec));
+    localStorage.setItem('wallet_vault', JSON.stringify({ iv: Array.from(iv), ct: Array.from(new Uint8Array(enc)), ts: Date.now() }));
+    $('#walletAddr').value = 'Gk8w' + arrayHex(38).toUpperCase() + (Math.random() > .5 ? 'M3x' : 'Q9w');
+    $('#walletBal').textContent = fmtMoney(DemoEngine.holdBase);
+    logEl('#execLog', `[${timeStr()}] <span class="buy">钱包</span> 导入成功 · AES-256-GCM 本地加密存储 ✓`, true);
+    alert('✅ 导入成功！密钥仅存于浏览器内存，刷新后需重新导入。\n（演示地址由加密种子本地派生）');
+    hideModal('walletModal');
+  } catch (e) { alert('加密失败: ' + e); }
+}
+function clearWallet() {
+  localStorage.removeItem('wallet_vault'); walletKey = null; $('#walletAddr').value = ''; $('#walletBal').textContent = '$0.00';
+  alert('已清除本地钱包数据（Vault 已删除）'); logEl('#execLog', `[${timeStr()}] <span class="sell">钱包</span> 本地数据已清除`, true);
+}
+
+/* ---- 模态框 / 开关 ---- */
+function showModal(id) { $('#' + id).classList.add('show'); }
+function hideModal(id) { $('#' + id).classList.remove('show'); }
+function openKline(sym) { klSymbol = sym; drawKline(); $('#klTitle').textContent = sym + ' · 实时K线'; showModal('klineModal'); }
+function openEvo() { alert('进化日志实时滚动于底部面板；支持按角色筛选（接入后端后提供导出）。'); }
+
+/* ---- 主循环 ---- */
+let running = true;
+function togglePower() {
+  running = !running;
+  const b = $('#powerBtn'); b.classList.toggle('on', running); $('#powerTxt').textContent = running ? '暂停自动交易' : '▶ 启动自动交易';
+  logEl('#execLog', `[${timeStr()}] <span class="buy">系统</span> 自动交易已${running ? '启动' : '暂停'} · 钱包${running ? '余额校验通过' : '保持监控'}`, true);
+  logEl('#scanLog', `[${timeStr()}] <span class="t">BRAIN</span> ${running ? 'REGIME NORMAL · 全角色运行' : 'MANUAL 覆盖 · 仅保留监控'}`, true);
+}
+function updatePanels() {
+  renderKPI(); renderMarket(); renderHolds(); renderChecks(); renderHist();
+  if (Math.random() < .7) renderHot();
+  feedScan(); feedExec(); if (Math.random() < .5) feedEvo(); if (Math.random() < .4) feedBrain();
+  renderTG(); renderWatch(); renderBook();
+}
+
+/* ---- 启动 ---- */
+let globeDraw, particle, frameId;
+function boot() {
+  // 初始化演示数据引擎（真实模式下此步由 RealBridge 数据源替换）
+  DemoEngine.init();
+  // 时钟
+  setInterval(() => { $('#clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false }); }, 1000);
+  // 粒子背景
+  particle = new ParticleBG($('#fx-bg'));
+  // 中央球体
+  globeDraw = buildGlobe(560, 460);
+  // 事件绑定
+  $('#walletBtn').onclick = () => showModal('walletModal');
+  $('#evoBtn').onclick = openEvo;
+  $('#powerBtn').onclick = togglePower;
+  $('#klTabs').addEventListener('click', (e) => {
+    if (e.target.dataset.tf) { klTF = e.target.dataset.tf; [...$('#klTabs').children].forEach(s => s.classList.toggle('on', s === e.target)); drawKline(); }
+  });
+  // 初次渲染
+  updatePanels(); drawKline();
+  // rAF 动画循环：雷达 + 球体 + 粒子
+  const loop = (t) => { renderRadar(t); globeDraw(t); particle.draw(t); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+  // 数据流定时器
+  setInterval(() => { if (running) updatePanels(); }, 1800);
+  // 窗口 resize
+  addEventListener('resize', () => particle.resize());
+}
+document.readyState === 'loading' ? addEventListener('DOMContentLoaded', boot) : boot();
+</script>
+
+</body>
+</html>

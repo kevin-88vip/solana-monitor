@@ -10,6 +10,7 @@ Solana 一级市场监控与决策平台 — Streamlit 主入口
 """
 from __future__ import annotations
 
+import os
 import time
 from typing import Any, Dict, List
 
@@ -109,15 +110,19 @@ def load_runtime_settings() -> Settings:
 settings = load_runtime_settings()
 
 # ---------------------------------------------------------------------------
-# 多智能体控制台（文档第二步：RECON / RESEARCH / CHART / BRAIN 流水线）
+# 界面模式（三合一：文档全息大屏 / 实时数据看板 / 多智能体控制台）
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    _multi_mode = st.checkbox(
-        "🧠 多智能体控制台",
-        value=False,
-        help="切换至四智能体流水线：输入合约地址→侦查/调研/图表/大脑→决策 + 进化日志",
+    st.markdown("### 🧭 界面模式")
+    _mode = st.radio(
+        "选择界面",
+        ["🛰 全息大屏", "📊 实时数据看板", "🧠 多智能体控制台"],
+        index=0,
+        help="🛰 全息大屏=文档高保真界面（演示数据）；📊 实时数据看板=真实数据引擎+AI研判；🧠 多智能体=RECON/RESEARCH/CHART/BRAIN 流水线",
     )
-if _multi_mode:
+
+# 多智能体控制台（文档第二步：RECON / RESEARCH / CHART / BRAIN 流水线）
+if _mode == "🧠 多智能体控制台":
     try:
         from core.multi.ui import render_multi_console
         render_multi_console(settings)
@@ -126,8 +131,19 @@ if _multi_mode:
         st.stop()
     st.stop()
 
+# 文档高保真全息大屏（单文件 HTML，演示数据驱动，RealBridge 预留真实对接）
+if _mode == "🛰 全息大屏":
+    try:
+        _ui_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solana_platform_dashboard.html")
+        with open(_ui_path, encoding="utf-8") as _f:
+            _ui_html = _f.read()
+        st.components.v1.html(_ui_html, height=940, scrolling=False)
+    except Exception as _e:  # pragma: no cover - 大屏异常不应影响看板
+        st.error(f"全息大屏加载失败：{_e}")
+    st.stop()
+
 # ---------------------------------------------------------------------------
-# 侧边栏
+# 侧边栏（实时数据看板）
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown("### 🎛 控制台")
