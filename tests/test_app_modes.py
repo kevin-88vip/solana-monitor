@@ -3,7 +3,7 @@ import os
 
 from streamlit.testing.v1 import AppTest
 
-MODES = ["🛰 全息大屏", "📊 实时数据看板", "🧠 多智能体控制台", "💸 收益面板"]
+MODES = ["🛰 真实大屏", "📊 实时数据看板", "🧠 多智能体控制台", "💸 收益面板"]
 APP_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
 
 

@@ -116,9 +116,9 @@ with st.sidebar:
     st.markdown("### 🧭 界面模式")
     _mode = st.radio(
         "选择界面",
-        ["🛰 全息大屏", "📊 实时数据看板", "🧠 多智能体控制台", "💸 收益面板"],
+        ["🛰 真实大屏", "📊 实时数据看板", "🧠 多智能体控制台", "💸 收益面板"],
         index=0,
-        help="🛰 全息大屏=文档高保真界面（演示数据）；📊 实时数据看板=真实数据引擎+AI研判；🧠 多智能体=RECON/RESEARCH/CHART/BRAIN 流水线；💸 收益面板=300SOL 模拟资金自主交易与盈亏",
+        help="🛰 真实大屏=按演示大屏布局、全部真实数据驱动；📊 实时数据看板=真实数据引擎+AI研判；🧠 多智能体=RECON/RESEARCH/CHART/BRAIN 流水线；💸 收益面板=300SOL 模拟资金自主交易与盈亏",
     )
 
 # 收益面板（300 SOL 模拟资金自主交易，DexScreener 真实行情驱动）
@@ -141,15 +141,14 @@ if _mode == "🧠 多智能体控制台":
         st.stop()
     st.stop()
 
-# 文档高保真全息大屏（单文件 HTML，演示数据驱动，RealBridge 预留真实对接）
-if _mode == "🛰 全息大屏":
+# 真实数据大屏（按演示大屏布局，全部接 Supabase + Jupiter/DexScreener/CoinGecko 真实数据）
+if _mode == "🛰 真实大屏":
     try:
-        _ui_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solana_platform_dashboard.html")
-        with open(_ui_path, encoding="utf-8") as _f:
-            _ui_html = _f.read()
-        st.components.v1.html(_ui_html, height=940, scrolling=False)
+        from core.paper.dashboard import render_real_dashboard
+        render_real_dashboard(settings)
     except Exception as _e:  # pragma: no cover - 大屏异常不应影响看板
-        st.error(f"全息大屏加载失败：{_e}")
+        st.error(f"真实大屏加载失败：{_e}")
+        st.code(str(_e), language="text")
     st.stop()
 
 # ---------------------------------------------------------------------------
