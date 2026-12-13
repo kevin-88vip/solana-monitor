@@ -313,15 +313,17 @@ def _build_apply_script(payload_json: str) -> str:
 (function(){
   /* 真实数据注入（运行时替换为 window.__REAL_DATA__ = {...};） */
   __REAL_DATA_PLACEHOLDER__
+  var badge=document.querySelector('.badge-sim');
+  var setBadge=function(txt,ok){ try{ if(badge){ badge.textContent=txt; badge.style.background=(ok?'#059669':'#b45309'); badge.style.color='#fff'; badge.style.padding='3px 10px'; badge.style.borderRadius='999px'; badge.style.fontSize='11px'; } }catch(e){} };
   try{
     var R = window.__REAL_DATA__ || {};
-    var S = window.SIM;
-    if(!S) return;
+    var S = SIM;
+    if(!S){ setBadge('真实数据 · 页面模板未就绪', false); console.error('[REAL-DASH] SIM not ready'); return; }
     /* 停掉所有模拟定时器（tickData / runPipelineStep / maybeEvolve / renderHot） */
     (window.__iv||[]).forEach(function(id){ clearInterval(id); });
-    if(window.runPipelineStep) window.runPipelineStep=function(){};
-    if(window.maybeEvolve) window.maybeEvolve=function(){};
-    if(window.seedInitial) window.seedInitial=function(){};
+    if(runPipelineStep) runPipelineStep=function(){};
+    if(maybeEvolve) maybeEvolve=function(){};
+    if(seedInitial) seedInitial=function(){};
     /* 覆写核心模拟状态为真实数据 */
     if(typeof R.total==='number'){ S.cash=R.cash; S.posValue=R.posValue; S.pnl=R.pnl; S.total=R.total; S.count=R.count; }
     if(R.tokens!==undefined) S.tokens=R.tokens;
@@ -370,7 +372,13 @@ def _build_apply_script(payload_json: str) -> str:
     if(ft && R.fetchedAt){
       ft.textContent=ft.textContent.split(' ')[0] + ' @' + String(R.fetchedAt).slice(11,19);
     }
-  }catch(e){ console.error('[REAL-DASH]', e); }
+    /* 模拟钱包按钮 → 真实账户提示 */
+    var bw=document.getElementById('btnWallet');
+    if(bw){ bw.textContent='模拟钱包 · '+R.solUnit; }
+    /* 注入成功可见标记 */
+    setBadge('真实数据 · 已连接 @' + String(R.fetchedAt||'').slice(11,19), true);
+    console.log('[REAL-DASH] injected ok', R.fetchedAt);
+  }catch(e){ setBadge('真实数据 · 加载异常 ('+(e&&e.message||e)+')', false); console.error('[REAL-DASH]', e); }
 })();
 </script>
 """.replace("__REAL_DATA_PLACEHOLDER__", f"window.__REAL_DATA__={payload_json};")
