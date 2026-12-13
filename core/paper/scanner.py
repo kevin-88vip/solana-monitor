@@ -180,9 +180,13 @@ class PaperScanner:
         skipped_no_price = 0
         skipped_liquidity = 0
         gecko_price = {c["token_address"]: c for c in gecko_new + gecko_hot}
+        processed = 0
         for a in addrs:
+            if processed >= 60:
+                break  # 防止一轮请求过多拖慢轮询
             if a in held or self.engine.in_cooldown(a):
                 continue
+            processed += 1
             # 优先 DexScreener 精确快照；失败但有 GeckoTerminal 真实报价时兜底
             snap = get_token_snapshot(a)
             if not snap or not snap.get("price_usd"):
