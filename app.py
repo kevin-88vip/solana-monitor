@@ -110,7 +110,7 @@ def load_runtime_settings() -> Settings:
 settings = load_runtime_settings()
 
 # 部署版本（每次重要发布 bump 一次，用于确认 Streamlit 是否已部署最新代码）
-DEPLOY_VERSION = "2026-12-14-0210-v8"
+DEPLOY_VERSION = "2026-12-14-1040-v9"
 
 # ---------------------------------------------------------------------------
 # 界面模式（三合一：文档全息大屏 / 实时数据看板 / 多智能体控制台）
