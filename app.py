@@ -116,10 +116,20 @@ with st.sidebar:
     st.markdown("### 🧭 界面模式")
     _mode = st.radio(
         "选择界面",
-        ["🛰 全息大屏", "📊 实时数据看板", "🧠 多智能体控制台"],
+        ["🛰 全息大屏", "📊 实时数据看板", "🧠 多智能体控制台", "💸 收益面板"],
         index=0,
-        help="🛰 全息大屏=文档高保真界面（演示数据）；📊 实时数据看板=真实数据引擎+AI研判；🧠 多智能体=RECON/RESEARCH/CHART/BRAIN 流水线",
+        help="🛰 全息大屏=文档高保真界面（演示数据）；📊 实时数据看板=真实数据引擎+AI研判；🧠 多智能体=RECON/RESEARCH/CHART/BRAIN 流水线；💸 收益面板=300SOL 模拟资金自主交易与盈亏",
     )
+
+# 收益面板（300 SOL 模拟资金自主交易，DexScreener 真实行情驱动）
+if _mode == "💸 收益面板":
+    try:
+        from core.paper.console import render_paper_console
+        render_paper_console(settings)
+    except Exception as _e:  # pragma: no cover - 面板异常不应影响其他模式
+        st.error(f"收益面板初始化失败：{_e}")
+        st.stop()
+    st.stop()
 
 # 多智能体控制台（文档第二步：RECON / RESEARCH / CHART / BRAIN 流水线）
 if _mode == "🧠 多智能体控制台":

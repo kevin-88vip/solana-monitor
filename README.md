@@ -245,3 +245,27 @@ solana-monitor/
 - **真实数据源**：DexScreener 行情、Solana RPC 链上权限/持仓集中度、GeckoTerminal K线、CoinGecko BTC，均为免费公开 API；Birdeye Key 可增强；数据源不可达时**诚实降级**（标记 na/需要Key），绝不伪造
 
 相关文件：`core/multi/`（agents/ 四角色、pipeline、strategy_parser、db、llm_advisor 可选 LLM）
+
+---
+
+## 💸 收益面板 · 300 SOL 模拟资金自主交易
+
+侧边栏勾选 **「💸 收益面板」** 进入模拟交易闭环：
+
+- **300 SOL 模拟资金账户**（以实时 SOL 价格折算 USD），存入 Supabase `paper_account`
+- **真实行情**：DexScreener `/token-boosts/top` 候选 → 多智能体流水线研判 → 买入/止盈/止损
+- **风控**：单笔 ≤20% 权益、最多 10 仓位、单币 5 分钟冷却、单笔 ≥$10、含 1.5% 滑点 + 0.1% 手续费
+- **持久化**：账户/持仓/交易/决策/日志全部落 Supabase（重启/休眠不丢）
+- **两种运行方式**：点「🔄 初始化并扫描交易一轮」手动；勾选「⏱ 自动交易（每 60s 一轮）」则页面保持打开即可持续运行（Streamlit Community Cloud 空闲会休眠，需保持页面打开）
+- **通知**：买卖/止盈止损自动推送 Telegram（需配置 `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`）
+
+### Streamlit Cloud Secrets 必填
+
+| Key | 说明 |
+|---|---|
+| `COZE_SUPABASE_URL` | Supabase 项目 URL |
+| `COZE_SUPABASE_ANON_KEY` | anon key（RLS 已启用，无需 policy） |
+| `COZE_SUPABASE_SERVICE_ROLE_KEY` | service_role key，模拟交易引擎用其读写（绕过 RLS） |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Telegram 推送（可选，未配置则跳过通知） |
+
+相关文件：`core/paper/`（storage 云存储 / engine 撮合风控 / scanner 扫描执行 / notify 推送 / console 收益面板）

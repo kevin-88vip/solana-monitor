@@ -1,0 +1,187 @@
+"""候选池扫描 + 自主交易循环（真实 DexScreener 数据驱动）。
+
+扫描规则：
+- 候选来源：DexScreener Boosted 榜（/token-boosts/top）+ 新上架代币（/latest/dex/tokens）
+- 过滤：流动性下限、已持仓/冷却中跳过、未能获取真实行情跳过（不猜价）
+- 对候选逐个跑多智能体流水线，仅 BRAIN 给出买入且通过风控时模拟下单
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+import httpx
+
+from core.multi.wrappers import get_token_snapshot, get_birdeye_security
+from core.paper.engine import PaperTradingEngine
+from core.paper.storage import PaperStorage
+from core.paper import notify
+
+DEXSCREENER_BASE = "https://api.dexscreener.com"
+MIN_LIQUIDITY_USD = 20_000.0      # 候选最低流动性
+MAX_CANDIDATES_PER_CYCLE = 8      # 每轮最多深度分析候选数
+ALLOCATION_PCT = 0.12             # 每笔买入约占账户权益 12%（配合 20% 上限更保守）
+
+
+def fetch_sol_price() -> Optional[float]:
+    snap = get_token_snapshot("So11111111111111111111111111111111111111112")  # Wrapped SOL
+    if snap and snap.get("price_usd"):
+        return float(snap["price_usd"])
+    return None
+
+
+def fetch_token_price(token: str) -> Optional[float]:
+    snap = get_token_snapshot(token)
+    if snap and snap.get("price_usd"):
+        return float(snap["price_usd"])
+    return None
+
+
+class PaperScanner:
+    def __init__(
+        self,
+        engine: PaperTradingEngine,
+        pipeline_runner: Callable[[str], Dict[str, Any]],
+        min_liquidity_usd: float = MIN_LIQUIDITY_USD,
+        max_candidates: int = MAX_CANDIDATES_PER_CYCLE,
+        allocation_pct: float = ALLOCATION_PCT,
+    ) -> None:
+        self.engine = engine
+        self.pipeline_runner = pipeline_runner
+        self.min_liquidity_usd = min_liquidity_usd
+        self.max_candidates = max_candidates
+        self.allocation_pct = allocation_pct
+
+    # ---- 候选池（真实数据源）----
+    def fetch_boosted(self) -> List[str]:
+        try:
+            resp = httpx.get(f"{DEXSCREENER_BASE}/token-boosts/top", timeout=8)
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            return [b.get("tokenAddress") for b in data if b.get("tokenAddress")]
+        except Exception:
+            return []
+
+    def fetch_latest(self) -> List[str]:
+        try:
+            resp = httpx.get(f"{DEXSCREENER_BASE}/latest/dex/tokens", timeout=8)
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            return [t.get("tokenAddress") for t in data.get("tokens", []) if t.get("tokenAddress")]
+        except Exception:
+            return []
+
+    def candidates(self) -> List[Dict[str, Any]]:
+        addrs: List[str] = []
+        seen: set[str] = set()
+        for a in self.fetch_boosted() + self.fetch_latest():
+            if a and a not in seen:
+                seen.add(a)
+                addrs.append(a)
+        held = {p["token_address"] for p in self.engine.storage.open_positions()}
+        out: List[Dict[str, Any]] = []
+        for a in addrs:
+            if a in held or self.engine.in_cooldown(a):
+                continue
+            snap = get_token_snapshot(a)
+            if not snap or not snap.get("price_usd"):
+                continue  # 无真实行情，跳过（不猜价）
+            liq = float(snap.get("liquidity_usd") or 0)
+            if liq < self.min_liquidity_usd:
+                continue
+            out.append(
+                {
+                    "token_address": a,
+                    "symbol": snap.get("symbol") or a[:8],
+                    "price_usd": float(snap["price_usd"]),
+                    "liquidity_usd": liq,
+                }
+            )
+            if len(out) >= self.max_candidates:
+                break
+        return out
+
+    # ---- 一轮自主交易循环 ----
+    def run_cycle(self) -> Dict[str, Any]:
+        storage = self.engine.storage
+        try:
+            account = self.engine.ensure_ready()
+        except RuntimeError as e:
+            storage.add_log("ERROR", "scanner", f"账户初始化失败: {e}")
+            return {"ok": False, "error": str(e), "trades": []}
+
+        # 1) 持仓估值与止盈止损巡检
+        closed = self.engine.check_stop_profit_loss(fetch_token_price)
+
+        # 2) 候选扫描
+        cands = self.candidates()
+        storage.add_log("INFO", "scanner", f"本轮候选 {len(cands)} 个")
+        trades = []
+        decisions = []
+        for c in cands:
+            try:
+                result = self.pipeline_runner(c["token_address"])
+            except Exception as e:
+                storage.add_log("WARN", "scanner", f"流水线失败 {c['symbol']}: {e}")
+                continue
+            decision = result.get("decision", {}) or {}
+            d = {
+                "token_address": c["token_address"],
+                "symbol": c["symbol"],
+                "decision": decision.get("decision", "watch"),
+                "score": decision.get("score"),
+                "confidence": decision.get("confidence"),
+                "priority": decision.get("priority"),
+                "reason": str(decision.get("reason", ""))[:255],
+                "tp_price": decision.get("tp_price"),
+                "sl_price": decision.get("sl_price"),
+                "agent_params": result.get("reports", {}),
+            }
+            try:
+                saved = storage.insert_decision(dict(d, agent_params=None))
+                d["id"] = saved["id"]
+            except Exception:
+                d["id"] = None
+            decisions.append(d)
+
+            if decision.get("decision") == "buy":
+                # 真实行情下的模拟下单（用候选实时价与智体给出的止盈止损）
+                tp = decision.get("tp_price")
+                sl = decision.get("sl_price")
+                try:
+                    equity = self.engine.account_snapshot(fetch_token_price)["equity_usd"]
+                    amount = equity * self.allocation_pct
+                    res = self.engine.execute_buy(
+                        token=c["token_address"],
+                        symbol=c["symbol"],
+                        price=c["price_usd"],
+                        sol_amount=amount,
+                        tp=float(tp) if tp else None,
+                        sl=float(sl) if sl else None,
+                        reason=str(decision.get("reason", ""))[:180],
+                        decision_id=d.get("id"),
+                    )
+                    trades.append(res)
+                    if res.get("executed"):
+                        notify.send(
+                            f"🟢 <b>模拟买入</b> {c['symbol']}\n"
+                            f"价格 ${c['price_usd']:,.6g} | 投入 ${amount:,.2f}\n"
+                            f"TP={tp or '-'} SL={sl or '-'}\n"
+                            f"{str(decision.get('reason', ''))[:120]}"
+                        )
+                except Exception as e:
+                    storage.add_log("WARN", "engine", f"买入执行失败 {c['symbol']}: {e}")
+
+        # 3) 快照审计日志
+        try:
+            snap = self.engine.account_snapshot(fetch_token_price, account=None)
+            storage.add_log(
+                "INFO", "scanner",
+                f"轮询完成：权益 ${snap['equity_usd']:,.2f}（{snap['pnl_pct']:+.2f}%）"
+                f" | 持仓 {len(snap['positions'])} | 本轮买入 {sum(1 for t in trades if t.get('executed'))}",
+            )
+        except Exception:
+            pass
+        return {"ok": True, "candidates": len(cands), "decisions": decisions, "trades": trades, "closed": closed}
