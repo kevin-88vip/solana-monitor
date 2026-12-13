@@ -311,7 +311,8 @@ def _build_apply_script(payload_json: str) -> str:
     return """
 <script>
 (function(){
-  ('__REAL_DATA_PLACEHOLDER__');
+  /* 真实数据注入（运行时替换为 window.__REAL_DATA__ = {...};） */
+  __REAL_DATA_PLACEHOLDER__
   try{
     var R = window.__REAL_DATA__ || {};
     var S = window.SIM;
