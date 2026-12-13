@@ -19,7 +19,10 @@ from core.paper import notify
 
 DEXSCREENER_BASE = "https://api.dexscreener.com"
 GECKO_BASE = "https://api.geckoterminal.com/api/v2/networks/solana"
-JUPITER_BASE = "https://api.jup.ag/tokens/v1"
+# Jupiter Tokens API v2（官方文档：station.jup.ag/docs/apis/tokens-api）
+# 免费端点 lite-api.jup.ag/tokens/v2；生产端点 api.jup.ag/tokens/v2（更高限频）
+JUPITER_LITE_BASE = "https://lite-api.jup.ag/tokens/v2"
+JUPITER_API_BASE = "https://api.jup.ag/tokens/v2"
 MIN_LIQUIDITY_USD = 20_000.0      # 候选最低流动性
 MAX_CANDIDATES_PER_CYCLE = 8      # 每轮最多深度分析候选数
 ALLOCATION_PCT = 0.12             # 每笔买入约占账户权益 12%（配合 20% 上限更保守）
@@ -110,34 +113,72 @@ class PaperScanner:
                         break
         return out
 
-    def fetch_jupiter_tokens(self, kind: str = "new") -> List[str]:
-        """Jupiter Tokens API：Solana 专属、免费、无需 Key。
-        new=最近新代币 mint 地址数组；trending=热门代币 mint 地址数组。"""
-        try:
-            url = f"{JUPITER_BASE}/new" if kind == "new" else f"{JUPITER_BASE}/trending"
-            resp = httpx.get(
-                url,
-                timeout=10,
-                headers={
-                    "Accept": "application/json",
-                    "User-Agent": "Mozilla/5.0 (compatible; SolanaMonitor/1.0)",
-                },
-            )
-            if resp.status_code != 200:
-                self.engine.storage.add_log("WARN", "scanner", f"Jupiter {kind} HTTP {resp.status_code}")
-                return []
-            data = resp.json()
-            # 兼容：纯列表 或 字符串化列表
-            if isinstance(data, str):
+    @staticmethod
+    def _extract_mints(data: Any, label: str = "") -> List[str]:
+        """从 Jupiter Tokens API v2 响应中提取 mint 地址，兼容对象数组/字符串数组/纯地址串。"""
+        if isinstance(data, str):
+            try:
                 import json as _json
 
                 data = _json.loads(data)
-            if not isinstance(data, list):
+            except Exception:  # noqa: BLE001
                 return []
-            out = [str(x).strip() for x in data if str(x).strip().startswith("So")]
-            return out[:80]
+        if not isinstance(data, list):
+            return []
+        out: List[str] = []
+        for item in data:
+            if isinstance(item, str):
+                s = item.strip()
+                if s.startswith("So"):
+                    out.append(s)
+            elif isinstance(item, dict):
+                addr = str(item.get("address") or item.get("mint") or item.get("mintAddress") or "").strip()
+                if addr.startswith("So"):
+                    out.append(addr)
+        if label:
+            # 去重保序
+            seen = set()
+            dedup = []
+            for a in out:
+                if a not in seen:
+                    seen.add(a)
+                    dedup.append(a)
+            out = dedup
+        return out[:80]
+
+    def fetch_jupiter_tokens(self, kind: str = "new") -> List[str]:
+        """Jupiter Tokens API v2：Solana 专属、免费、无需 Key。
+        new=recent 最近新币；trending=toptrending/1h 近 1 小时热门币。返回 mint 地址数组。"""
+        try:
+            if kind == "new":
+                path = "/recent"
+            else:
+                path = "/toptrending/1h?limit=50"
+            data = None
+            last_err = None
+            for base in (JUPITER_LITE_BASE, JUPITER_API_BASE):
+                try:
+                    resp = httpx.get(
+                        f"{base}{path}",
+                        timeout=10,
+                        headers={
+                            "Accept": "application/json",
+                            "User-Agent": "Mozilla/5.0 (compatible; SolanaMonitor/1.0)",
+                        },
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        break
+                    last_err = f"HTTP {resp.status_code}"
+                except Exception as e:  # noqa: BLE001
+                    last_err = repr(e)
+                    continue
+            if data is None:
+                self.engine.storage.add_log("WARN", "scanner", f"Jupiter v2 {kind} 失败: {last_err}")
+                return []
+            return self._extract_mints(data, label=kind)
         except Exception as e:  # noqa: BLE001
-            self.engine.storage.add_log("WARN", "scanner", f"Jupiter {kind} 失败: {e}")
+            self.engine.storage.add_log("WARN", "scanner", f"Jupiter v2 {kind} 失败: {e}")
             return []
 
     def fetch_dex_batch(self, addresses: List[str]) -> Dict[str, Dict[str, Any]]:

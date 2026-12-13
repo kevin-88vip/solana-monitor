@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
@@ -384,8 +385,150 @@ def _build_apply_script(payload_json: str) -> str:
 """.replace("__REAL_DATA_PLACEHOLDER__", f"window.__REAL_DATA__={payload_json};")
 
 
+def _token_sphere_nodes(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """从真实决策/交易/持仓中提取币种节点，用 token 地址哈希生成稳定的球面坐标（仅用于布局）。"""
+    import hashlib
+
+    raw: Dict[str, Dict[str, Any]] = {}
+    # 决策
+    for d in payload.get("archive", []):
+        token = d.get("token") or "?"
+        key = token
+        if key not in raw:
+            raw[key] = {"token": token, "sym": token, "pct": 0.0,
+                        "price": 0.0, "decision": d.get("conclusion", "").split(" ")[0],
+                        "confidence": 0.5, "count": 0}
+        raw[key]["count"] += 1
+    # 交易
+    for o in payload.get("orders", []):
+        sym = o.get("sym") or "?"
+        if sym not in raw:
+            raw[sym] = {"token": sym, "sym": sym, "pct": 0.0, "price": 0.0,
+                        "decision": "buy" if "买" in str(o.get("side")) else "sell",
+                        "confidence": 0.6, "count": 1}
+        else:
+            raw[sym]["count"] += 1
+    # 持仓
+    for t in payload.get("tokens", []):
+        sym = t.get("sym") or "?"
+        if sym not in raw:
+            raw[sym] = {"token": t.get("token") or sym, "sym": sym, "pct": t.get("pct") or 0.0,
+                        "price": t.get("price") or 0.0, "decision": t.get("advice") or "hold",
+                        "confidence": 0.8, "count": 1}
+        else:
+            raw[sym]["pct"] = t.get("pct") or raw[sym].get("pct") or 0.0
+
+    nodes = []
+    for key, n in raw.items():
+        if not key or key == "?":
+            continue
+        h = hashlib.md5(key.encode("utf-8")).hexdigest()
+        lon = int(h[:6], 16) / 0xFFFFFF * 360 - 180
+        lat = int(h[6:12], 16) / 0xFFFFFF * 180 - 90
+        lat = max(-85, min(85, lat))
+        lat_r, lon_r = math.radians(lat), math.radians(lon)
+        r = 12.0
+        nodes.append({
+            "sym": n["sym"], "x": r * math.cos(lat_r) * math.cos(lon_r),
+            "y": r * math.sin(lat_r), "z": r * math.cos(lat_r) * math.sin(lon_r),
+            "size": 6 + min(16, n.get("count", 1) * 3 + abs(n.get("pct") or 0) / 4),
+            "decision": str(n.get("decision") or "unknown").lower(),
+            "hover": f"{n['sym']} | pct {n.get('pct', 0):+.2f}% | {n.get('decision', '-')} | ×{n.get('count', 1)}",
+        })
+    return nodes
+
+
+def _render_sphere(payload: Dict[str, Any]) -> None:
+    """plotly 3D 全息球体：真实币节点稳定分布在球面，可旋转悬停。"""
+    import plotly.graph_objects as go
+
+    nodes = _token_sphere_nodes(payload)
+    color_map = {"buy": "#22c55e", "sell": "#ef4444", "hold": "#3b82f6",
+                 "observe": "#f59e0b", "avoid": "#ef4444", "止盈区": "#22c55e",
+                 "止损区": "#ef4444", "持有": "#3b82f6", "unknown": "#94a3b8"}
+
+    fig = go.Figure()
+    # 半透明球壳
+    u, vtext = None, None
+    import numpy as np
+    theta = np.linspace(0, 2 * np.pi, 30)
+    phi = np.linspace(0, np.pi, 18)
+    xs = 12.0 * np.outer(np.cos(theta), np.sin(phi))
+    ys = 12.0 * np.outer(np.sin(theta), np.sin(phi))
+    zs = 12.0 * np.outer(np.ones(np.size(theta)), np.cos(phi))
+    fig.add_trace(go.Surface(x=xs, y=ys, z=zs, opacity=0.06,
+                             colorscale=[[0, "#1e293b"], [1, "#1e293b"]],
+                             showscale=False, hoverinfo="skip"))
+    # 节点
+    if nodes:
+        fig.add_trace(go.Scatter3d(
+            x=[n["x"] for n in nodes], y=[n["y"] for n in nodes], z=[n["z"] for n in nodes],
+            mode="markers+text", text=[n["sym"] for n in nodes], textfont=dict(size=9, color="#e2e8f0"),
+            marker=dict(size=[n["size"] for n in nodes], color=[color_map.get(n["decision"], "#94a3b8") for n in nodes],
+                        opacity=0.95, line=dict(width=1, color="#0f172a")),
+            customdata=[n["hover"] for n in nodes],
+            hovertemplate="%{customdata}<extra></extra>",
+        ))
+    fig.update_layout(
+        height=420, margin=dict(l=0, r=0, t=10, b=0),
+        scene=dict(xaxis=dict(visible=False), yaxis=dict(visible=False),
+                   zaxis=dict(visible=False), bgcolor="rgba(0,0,0,0)"),
+        paper_bgcolor="rgba(0,0,0,0)", showlegend=False,
+    )
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
+def _render_radar(payload: Dict[str, Any]) -> None:
+    """雷达：真实决策分布（买入/预警/观察/冷封）。"""
+    import plotly.graph_objects as go
+
+    r = payload.get("radar") or {"buy": 0, "warn": 0, "watch": 0, "cold": 0}
+    cats = ["买入", "预警", "观察", "冷封"]
+    vals = [r.get("buy", 0), r.get("warn", 0), r.get("watch", 0), r.get("cold", 0)]
+    if sum(vals) == 0:
+        st.caption("暂无决策样本，雷达待填充")
+        return
+    fig = go.Figure(go.Scatterpolar(
+        r=vals + vals[:1], theta=cats + cats[:1], fill="toself",
+        line=dict(color="#22d3ee"), fillcolor="rgba(34,211,238,0.25)"))
+    fig.update_layout(height=230, margin=dict(l=20, r=20, t=10, b=10),
+                      paper_bgcolor="rgba(0,0,0,0)",
+                      polar=dict(bgcolor="rgba(0,0,0,0)",
+                                 radialaxis=dict(visible=True, range=[0, max(1, max(vals))]),
+                                 angularaxis=dict(color="#94a3b8")))
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
+def _render_market(payload: Dict[str, Any]) -> None:
+    """市场检测：BTC/ETH/SOL 真实 24h 涨跌 + 7日走势。"""
+    import plotly.graph_objects as go
+
+    markets = payload.get("markets") or []
+    if not markets:
+        st.caption("行情源暂不可用（CoinGecko 未返回）")
+        return
+    fig = go.Figure()
+    for m in markets:
+        series = m.get("series") or []
+        if not series:
+            st.markdown(f"**{m['sym']}** {m['pct']:+.2f}%")
+            continue
+        # 每个币自身 7 日归一化，便于同图对比
+        base = series[0] if series[0] else 1
+        norm = [x / base * 100 - 100 for x in series]
+        fig.add_trace(go.Scatter(
+            x=list(range(len(norm))), y=norm, mode="lines",
+            name=f"{m['sym']} {m['pct']:+.2f}%",
+            line=dict(width=2)))
+    fig.update_layout(height=240, margin=dict(l=10, r=10, t=10, b=10),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      yaxis=dict(title="7日涨跌%", gridcolor="#1e293b"),
+                      xaxis=dict(visible=False), legend=dict(font=dict(color="#94a3b8")))
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
 def render_real_dashboard(_settings=None) -> None:
-    """渲染真实数据大屏（保留 index.html 球体视觉 + 注入真实数据）。"""
+    """渲染真实数据大屏 —— 纯 Streamlit 原生（plotly 3D 球体 + 真实数据）。"""
     try:
         data = build_dashboard_data()
         payload = build_realdata_payload(data)
@@ -398,13 +541,73 @@ def render_real_dashboard(_settings=None) -> None:
             "scanLogs": [], "tg": [], "tgTip": "", "pendingModules": [], "fetchedAt": _now_bj(),
         }
 
-    html = _read_dashboard_html()
-    payload_json = _safe_json(payload)
+    st.caption(f"**真实数据 · 已连接 @{payload.get('fetchedAt', '')}** ｜ 数据源：Supabase + DexScreener + CoinGecko + Jupiter")
 
-    # 1) <head> 最前：拦截 setInterval（停模拟循环）
-    html = html.replace("<head>", "<head>\n" + _HEAD_INTERCEPT, 1)
-    # 2) </body> 前：注入真实数据 + 应用脚本
-    apply_script = _build_apply_script(payload_json)
-    html = html.replace("</body>", apply_script + "\n</body>", 1)
+    # ---- 顶部 KPI ----
+    col1, col2, col3, col4, col5 = st.columns(5)
+    col1.metric("总资产", f"{payload.get('total', 0):,.2f}", payload.get("solUnit", "SOL"))
+    col2.metric("可用资金", f"{payload.get('cash', 0):,.2f}", "纸面账户")
+    col3.metric("持仓价值", f"{payload.get('posValue', 0):,.2f}", f"{payload.get('count', 0)} 个持仓")
+    col4.metric("盈亏", f"{payload.get('pnl', 0):+,.2f}", f"{payload.get('pnlPct', 0):+.2f}%")
+    col5.metric("持仓总数", f"{payload.get('count', 0)}", "上限 10")
 
-    st.components.v1.html(html, height=1000, scrolling=True)
+    st.divider()
+
+    # ---- 三栏 ----
+    left, mid, right = st.columns([1, 1.15, 1])
+
+    with left:
+        st.markdown("**🛰 扫描雷达（真实决策）**")
+        _render_radar(payload)
+        st.markdown("**📈 市场检测（BTC/ETH/SOL）**")
+        _render_market(payload)
+
+    with mid:
+        st.markdown("**🌐 中央决策网络（真实币）**")
+        _render_sphere(payload)
+        st.markdown("**答案归档（最近研判）**")
+        archive = payload.get("archive") or []
+        if not archive:
+            st.caption("暂无研判记录")
+        else:
+            for a in archive[:5]:
+                st.markdown(f"- `{a.get('time')}` **{a.get('token')}** {a.get('conclusion', '')}")
+
+    with right:
+        st.markdown("**💼 持仓列表（实时价）**")
+        tokens = payload.get("tokens") or []
+        if not tokens:
+            st.caption("暂无持仓")
+        else:
+            st.dataframe([{"币种": t["sym"], "涨跌%": f"{t['pct']:+.2f}", "建议": t["advice"],
+                           "现价$": round(t.get("price") or 0, 8)} for t in tokens],
+                         use_container_width=True, hide_index=True)
+        st.markdown("**🧾 执行日志（真实）**")
+        logs = payload.get("execLogs") or []
+        if not logs:
+            st.caption("暂无日志")
+        else:
+            for ln in logs[-12:][::-1]:
+                level = str(ln.get("level") or "INFO")
+                color = "#ef4444" if level == "ERROR" else "#f59e0b" if level == "WARN" else "#94a3b8"
+                st.markdown(f"<span style='color:{color}'>{level}</span> `{ln.get('time')}` {ln.get('msg', '')}",
+                            unsafe_allow_html=True)
+
+    st.divider()
+
+    # ---- 底部：挂单执行 + TG + 待接入 ----
+    c1, c2, c3 = st.columns([1, 1, 1])
+    with c1:
+        st.markdown("**🗂 挂单执行（最近真实交易）**")
+        orders = payload.get("orders") or []
+        if not orders:
+            st.caption("暂无成交记录")
+        else:
+            st.dataframe([{"币种": o["sym"], "方向": o["side"], "数量": o["qty"], "状态": o["st"]} for o in orders[:8]],
+                         use_container_width=True, hide_index=True)
+    with c2:
+        st.markdown("**🤖 Telegram 推送**")
+        st.caption(payload.get("tgTip") or "Telegram 未配置")
+    with c3:
+        st.markdown("**⚪ 待接入模块（有 Key 后开放）**")
+        st.caption("链上安全检测 / 巨鲸钱包监控 / KOL 喊单 / 新池监听 —— 需要链上数据源 Key，当前如实留空，绝不伪造。")
