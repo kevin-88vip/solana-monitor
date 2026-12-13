@@ -22,13 +22,21 @@ except Exception:  # pragma: no cover
     st_autorefresh = None
 
 
-@st.cache_resource(show_spinner=False)
+# 版本号变化（部署新代码）时强制重建服务实例，避免旧代码被缓存
+_SERVICE_VERSION = "2026-12-14-v3"
+
+
 def _get_services():
-    """初始化存储 / 引擎 / 扫描器（进程级复用，避免重复建连）。"""
-    storage = PaperStorage()
-    engine = PaperTradingEngine(storage, fetch_sol_price)
-    scanner = PaperScanner(engine, run_pipeline)
-    return storage, engine, scanner
+    """初始化存储 / 引擎 / 扫描器（session 级复用，进程重启或版本变更后重建）。"""
+    state = st.session_state
+    key = "_paper_svc"
+    if state.get("_paper_svc_ver") != _SERVICE_VERSION:
+        storage = PaperStorage()
+        engine = PaperTradingEngine(storage, fetch_sol_price)
+        scanner = PaperScanner(engine, run_pipeline)
+        state[key] = (storage, engine, scanner)
+        state["_paper_svc_ver"] = _SERVICE_VERSION
+    return state[key]
 
 
 def _fmt(x: Any, digits: int = 2) -> str:
